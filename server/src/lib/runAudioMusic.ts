@@ -144,7 +144,7 @@ if notes:
     print(f"{hz:.2f}:{len(notes)}")
 `;
     try {
-      const { stdout } = await execFileAsync('python3', ['-c', pyScript, midPath]);
+      const { stdout } = await execFileAsync('python3', ['-c', pyScript, midPath], { maxBuffer: 50 * 1024 * 1024 });
       const parts = stdout.trim().split(':');
       const parsedHz = Number(parts[0]);
       if (Number.isFinite(parsedHz) && parsedHz >= 55 && parsedHz <= 880) {

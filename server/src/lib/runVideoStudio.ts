@@ -78,7 +78,7 @@ async function probeDurationSec(filePath: string, fallbackSec: number): Promise<
       '-of',
       'default=noprint_wrappers=1:nokey=1',
       filePath,
-    ]);
+    ], { maxBuffer: FFMPEG_MAX_BUFFER });
     const val = Number(stdout.trim());
     return Number.isFinite(val) && val > 1 ? val : fallbackSec;
   } catch {
