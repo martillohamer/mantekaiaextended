@@ -383,7 +383,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       finalVideoPath
     );
 
-    await execFileAsync('ffmpeg', ffmpegArgs);
+    await runFfmpeg(ffmpegArgs);
     const video = await fs.readFile(finalVideoPath);
 
     return {

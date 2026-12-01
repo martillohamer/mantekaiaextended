@@ -182,9 +182,9 @@ if notes:
   const labelStyle = activeGenre ? ` [${activeGenre}]` : '';
 
   try {
-    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', filterGraph, rawWav]);
+    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', filterGraph, rawWav], { maxBuffer: 50 * 1024 * 1024 });
     const bitrate = input.tier === 'profesional' ? '320k' : input.tier === 'normal' ? '192k' : '128k';
-    await execFileAsync('ffmpeg', ['-y', '-i', rawWav, '-codec:a', 'libmp3lame', '-b:a', bitrate, outMp3]);
+    await execFileAsync('ffmpeg', ['-y', '-i', rawWav, '-codec:a', 'libmp3lame', '-b:a', bitrate, outMp3], { maxBuffer: 50 * 1024 * 1024 });
     const audio = await fs.readFile(outMp3);
     return {
       audio,
