@@ -1,33 +1,25 @@
-# HANDOFF.md — manteka-freellmapi-extended
+# HANDOFF · SearXNG Buscador RePrivada 2 Plus (`martillohamer/mantekaiaextended`)
 
-## 1. Estado actual del repositorio
-- **Repositorio**: `martillohamer/mantekaiaextended` (directorio local: `/home/danny/manteka-freellmapi-extended`).
-- **Rama activa**: `main` sincronizada tras mergear la **PR #3** (`test(qualityRank): cover self-healing order and recovery in applyQualityOrder`, commit `a2741fe`) y eliminar la rama `test/self-healing-order`.
-- **Compilación y tests**:
-  - `npm run build -w server` (`tsc`) compila sin errores.
-  - Batería verificada en `server` (27 pruebas en 4 archivos):
-    - `src/__tests__/lib/self-healing-order.test.ts` (3 tests: prioridad base sin penalizaciones, degradación en `fallback_config` al acumular fallos en `realHealthMonitor` y recuperación tras racha de éxitos con base en memoria `better-sqlite3`).
-    - `src/__tests__/realHealth.test.ts` (3 tests).
-    - `src/__tests__/lib/quality-rank.test.ts` (18 tests).
-    - `src/__tests__/integration/pipeline.test.ts` (3 tests).
+## Estado Actual del Proyecto (`main` @ `8a494b0`)
+- **Repositorio:** `https://github.com/martillohamer/mantekaiaextended`
+- **Directorio local:** `/home/danny/manteka-freellmapi-extended`
+- **Despliegue Docker activo:** Contenedor `manteka-freellmapi-extended` en `http://127.0.0.1:3005` (`127.0.0.1:3005->3001/tcp`), conectado a la red externa `searxng-nextgen-ubuntu_default` (`SEARXNG_URL=http://searvga_core:8080`).
+- **Tests:** 30/30 tests Vitest pasando en `server/` + build limpio de `server/` (`tsc`) y `client/` (`tsc -b && vite build`).
 
-## 2. Qué se ha construido y verificado
-- **Reordenación dinámica con auto-curación (`applyQualityOrder`)**: en `server/src/lib/qualityRank.ts`, combina métricas de catálogo (`qualityScore`), estadísticas históricas y penalizaciones en tiempo real de `realHealthMonitor.getPenalty(platform, modelId)` antes de ordenar y aplicar `diversify()` para actualizar `priority` en `fallback_config`.
-- **Telemetría y decaimiento (`RealHealthMonitor`)**: en `server/src/services/realHealth.ts`, registra éxitos, fallos categorizados (`rate_limit`, `timeout`, `server_error`, `other`), ventanas de *cooldown* y recuperación progresiva por tiempo y rachas de éxitos.
-- **Pruebas de auto-curación**: `server/src/__tests__/lib/self-healing-order.test.ts` valida de forma aislada en `:memory:` el ciclo completo de ordenación, penalización y recuperación sin contaminar la base de datos de producción.
+## Fases Completadas
+1. **Fase 1 · Pipelines Multimodales + SearXNG:**
+   - Motor `runPipeline.ts` con etapas `stt`, `llm`, `tts`, `image` y `search`, encadenamiento automático de entradas/salidas y recuperación parcial (`continueOnError`).
+   - Módulo `runWebSearch.ts` conectado a `searvga_core` (`GET /search?format=json`) con soporte de `maxResults`, `categories`, `language` y `timeRange`.
+   - 5 flujos predefinidos en `POST /v1/pipelines/run`: `search-and-synthesize`, `search-voice-brief`, `prompt-to-visual-brief`, `voice-to-reply` y `voice-brief`.
+2. **Fase 2 · Ranking Dinámico y Salud Real (`RealHealthMonitor`):**
+   - Telemetría en vivo en `server/src/services/realHealth.ts` con clasificación de errores (`rate_limit`, `timeout`, `server_error`, `other`), penalización exponencial, ventana de enfriamiento (`cooldownUntil`) y recuperación automática con éxitos reales.
+   - Ordenamiento dinámico `applyQualityOrder` integrado en el router y expuesto en `GET /api/health` (`realHealth`).
+3. **Fase 3 · Command Center UI (`client/src/pages/CommandCenterPage.tsx`):**
+   - Vista `/command-center` integrada en la barra principal de MyLLM (`http://127.0.0.1:3005/command-center`).
+   - Selector interactivo de los 5 pipelines, grabación directa desde micrófono del navegador (STT), filtros de búsqueda SearXNG, visor de fuentes/texto/audio/imagen por etapa y tabla de salud real con refresco cada 5 segundos.
 
-## 3. Pendiente y siguientes pasos recomendados
-1. **Revisar encadenamiento y errores en pipelines**: inspeccionar `runPipeline.ts` y rutas/controladores de `pipelines.ts` para comprobar cómo se encadenan pasos multimodales, cómo se reporta la telemetría a `realHealthMonitor` y qué ocurre ante fallos parciales.
-2. **API pública de reseteo en `RealHealthMonitor`**: valorar añadir un método limpio (p. ej. `reset()` o `clear()`) en `RealHealthMonitor` si se quiere evitar limpiar el `Map` interno en pruebas o endpoints de mantenimiento.
-3. **Pruebas de humo en vivo**: arrancar el servidor y comprobar endpoints clave (como `/health` y `/v1/pipelines/run`) con peticiones reales.
-4. **Flujo de trabajo en Git**: abrir siempre rama nueva desde `main` (`git checkout -b ...`), verificar tests + `npm run build -w server`, hacer PR contra `main` y tras el *merge* sincronizar `main` y borrar la rama local y remota.
-
-## 4. Cómo arrancar y validar rápido en otra sesión
-```bash
-cd /home/danny/manteka-freellmapi-extended
-git checkout main && git pull origin main
-npx vitest run src/__tests__/lib/self-healing-order.test.ts src/__tests__/realHealth.test.ts src/__tests__/lib/quality-rank.test.ts src/__tests__/integration/pipeline.test.ts --root server
-npm run build -w server
-
-
-```
+## Próximas Fases en la Hoja de Ruta
+- **Fase 4:** Enrutamiento inteligente por intención/presupuesto (`auto` / `fast` / `reasoning` / `cheap`) y streaming SSE en tiempo real para pipelines (`POST /v1/pipelines/run/stream`).
+- **Fase 5:** Persistencia de historial de ejecuciones de pipelines en SQLite y reutilización de plantillas personalizadas desde el Command Center.
+- **Fase 6:** Caché semántica/exacta de consultas SearXNG y respuestas LLM con TTL configurable.
+- **Fase 7:** Observabilidad avanzada, exportación de métricas Prometheus/Grafana y endurecimiento de producción.
