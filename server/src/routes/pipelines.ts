@@ -1,6 +1,8 @@
 import { Router, type Request } from "express";
 import { runPipeline } from "../lib/runPipeline.js";
 import { normalizeRoutingProfile, ROUTING_PROFILES } from "../lib/routingProfiles.js";
+import { responseCache } from "../lib/responseCache.js";
+import { sessionMemory } from "../lib/sessionMemory.js";
 
 const router = Router();
 
@@ -49,6 +51,7 @@ const predefinedPipelines = [
 function resolveStepsAndProfile(req: Request) {
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const pipelineId = typeof body.pipelineId === "string" ? body.pipelineId : undefined;
+  const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
   const headerProfile = req.headers["x-routing-profile"];
   const routingProfile = normalizeRoutingProfile(body.routingProfile ?? headerProfile);
 
@@ -65,9 +68,11 @@ function resolveStepsAndProfile(req: Request) {
 
   return {
     pipelineId,
+    sessionId,
     steps,
     input: body.input,
     continueOnError: body.continueOnError,
+    bypassCache: Boolean(body.bypassCache),
     routingProfile,
   };
 }
@@ -79,6 +84,35 @@ router.get("/v1/pipelines", (_req, res) => {
   });
 });
 
+router.get("/v1/cache/stats", (_req, res) => {
+  res.json(responseCache.getStats());
+});
+
+router.post("/v1/cache/clear", (req, res) => {
+  const ns = req.body?.namespace;
+  const namespace = ns === "search" || ns === "llm" ? ns : undefined;
+  const cleared = responseCache.clear(namespace);
+  res.json({ cleared, stats: responseCache.getStats() });
+});
+
+router.get("/v1/sessions", (_req, res) => {
+  res.json({ sessions: sessionMemory.listSummaries() });
+});
+
+router.get("/v1/sessions/:sessionId", (req, res) => {
+  const sessionId = String(req.params.sessionId || "").trim();
+  res.json({
+    sessionId,
+    messages: sessionMemory.getMessages(sessionId),
+  });
+});
+
+router.delete("/v1/sessions/:sessionId", (req, res) => {
+  const sessionId = String(req.params.sessionId || "").trim();
+  const deleted = sessionMemory.clear(sessionId);
+  res.json({ sessionId, deleted });
+});
+
 router.post("/v1/pipelines/run", async (req, res, next) => {
   try {
     const resolved = resolveStepsAndProfile(req);
@@ -87,6 +121,8 @@ router.post("/v1/pipelines/run", async (req, res, next) => {
     }
 
     const result = await runPipeline(resolved);
+    const anyCacheHit = result.results.some((r) => r.cached === true);
+    res.setHeader("X-Cache", anyCacheHit ? "HIT" : "MISS");
     res.json(result);
   } catch (error) {
     next(error);
@@ -110,11 +146,8 @@ router.post("/v1/pipelines/run/stream", async (req, res) => {
 
   const sendSse = (event: string, payload: unknown) => {
     if (res.writableEnded) return;
-    res.write(`event: ${event}
-`);
-    res.write(`data: ${JSON.stringify(payload)}
-
-`);
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
   try {
