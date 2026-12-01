@@ -7,6 +7,7 @@ import { getDb } from '../db/index.js';
 import { clientCtx } from './clientAuth.js';
 import { computeCostMicro } from './pricing.js';
 import { redactSecrets } from './redact.js';
+import { normalizeRoutingProfile, resolveProfileRouting } from './routingProfiles.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -143,6 +144,7 @@ export const chatCompletionSchema = z.object({
   // OpenAI-compatible end-user identifier. Stored in requests.end_user_id
   // for per-user spend tracking and limit enforcement.
   user: z.string().max(256).optional(),
+  routingProfile: z.enum(['auto', 'fast', 'reasoning', 'cheap']).optional(),
 });
 
 export type ChatCompletionRequest = z.infer<typeof chatCompletionSchema>;
@@ -595,13 +597,21 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
   // OR pin a reasoning model explicitly via `model="..."` — pinned id always
   // wins. JSON-mode requests already exclude reasoning (via supports_json_mode
   // gate); the explicit excludeReasoning flag covers the plain-text auto-route.
-  const excludeReasoning = !parsed.extra?.allow_reasoning && !requestedModel;
+  const routingProfile = normalizeRoutingProfile(parsed.routingProfile);
+  const profileDecision = !requestedModel
+    ? resolveProfileRouting(getDb(), routingProfile)
+    : { profile: routingProfile };
+
+  const excludeReasoning =
+    !parsed.extra?.allow_reasoning &&
+    !profileDecision.allowReasoning &&
+    !requestedModel;
 
   // Fixed alias chains (`coding`, `askpusulasi`, ...) — a reorder-proof,
   // priority model list. coding stays inside NVIDIA+Cerebras; askpusulasi is a
   // vision-first fast chain that cascades to the full catalog. See resolveAlias.
   const alias = resolveAlias(requestedModel, requireVision);
-  const aliasChain = alias?.chain;
+  const aliasChain = alias?.chain ?? profileDecision.priorityPrefix;
   const aliasPlatforms = alias?.restrictToPlatforms;
 
   // resolvePreferredModel would throw ModelNotFound on the alias string, so
