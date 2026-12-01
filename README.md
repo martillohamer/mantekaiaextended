@@ -309,3 +309,8 @@ Issues and pull requests are welcome. Whether it's a new free provider, a routin
 <sub>Keywords: free LLM API, OpenAI-compatible gateway, LLM aggregator, multi-provider AI router, free GPT API alternative, self-hosted AI gateway, LLM fallback, Gemini Groq Cerebras Cloudflare free API, AI proxy, free embeddings API, free image generation API.</sub>
 
 </div>
+
+## Pipelines multimodales (`/v1/pipelines`)
+
+* `GET /v1/pipelines`: lista los pipelines predefinidos disponibles (`voice-to-reply`, `prompt-to-visual-brief`, `voice-brief`).
+* `POST /v1/pipelines/run`: ejecuta un pipeline predefinido (`pipelineId`) o una lista personalizada de `steps` encadenados (`stt`, `llm`, `tts`, `image`), devolviendo `pipelineId`, `results` por paso y `finalOutput`.
