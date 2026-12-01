@@ -86,6 +86,12 @@ async function probeDurationSec(filePath: string, fallbackSec: number): Promise<
   }
 }
 
+const FFMPEG_MAX_BUFFER = 50 * 1024 * 1024;
+
+async function runFfmpeg(args: string[]): Promise<void> {
+  await execFileAsync('ffmpeg', args, { maxBuffer: FFMPEG_MAX_BUFFER });
+}
+
 function escapeSubtitlesPath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
 }
@@ -148,7 +154,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
           });
           await fs.writeFile(imgPath, gen.images[0]);
         } catch {
-          await execFileAsync('ffmpeg', [
+          await runFfmpeg([
             '-y',
             '-f',
             'lavfi',
@@ -179,7 +185,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       });
       await fs.writeFile(voicePath, voiceRes.audio);
     } catch {
-      await execFileAsync('ffmpeg', [
+      await runFfmpeg([
         '-y',
         '-f',
         'lavfi',
@@ -237,7 +243,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
         `fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0.5, sceneDur - 0.4)}:d=0.4`,
       ].join(',');
 
-      await execFileAsync('ffmpeg', [
+      await runFfmpeg([
         '-y',
         '-loop',
         '1',
@@ -268,7 +274,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
     );
 
     const silentVideoPath = path.join(tmpDir, 'video_silent.mp4');
-    await execFileAsync('ffmpeg', [
+    await runFfmpeg([
       '-y',
       '-f',
       'concat',
@@ -302,7 +308,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
         `[ducked_mus][voice]amix=inputs=2:duration=first:dropout_transition=2[outa]`,
       ].join(';');
 
-      await execFileAsync('ffmpeg', [
+      await runFfmpeg([
         '-y',
         '-i',
         voicePath,
@@ -325,7 +331,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
         `[mus][voice]amix=inputs=2:duration=first:dropout_transition=2[outa]`,
       ].join(';');
 
-      await execFileAsync('ffmpeg', [
+      await runFfmpeg([
         '-y',
         '-i',
         voicePath,
