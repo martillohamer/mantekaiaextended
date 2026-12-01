@@ -44,6 +44,10 @@ function asRecord(v: unknown): Record<string, unknown> {
 function extractTextFromValue(value: unknown): string {
   if (typeof value === "string") return value;
   const rec = asRecord(value);
+  if (rec.response && typeof rec.response === "object") {
+    const nested = extractTextFromValue(rec.response);
+    if (nested) return nested;
+  }
   if (typeof rec.text === "string") return rec.text;
   if (typeof rec.content === "string") return rec.content;
   if (typeof rec.prompt === "string") return rec.prompt;

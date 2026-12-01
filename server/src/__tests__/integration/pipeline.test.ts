@@ -89,7 +89,7 @@ describe("Pipelines multimodales y salud real", () => {
     });
 
     mockRunChatCompletion.mockResolvedValue({
-      choices: [{ message: { role: "assistant", content: "Todos los servicios estan operativos." } }],
+      response: { choices: [{ message: { role: "assistant", content: "Todos los servicios estan operativos." } }] },
       routedModel: "llama-3.3-70b-versatile",
       routedPlatform: "groq",
       latencyMs: 240,
@@ -142,7 +142,7 @@ describe("Pipelines multimodales y salud real", () => {
 
   it("soporta fallos parciales cuando continueOnError=true y penaliza en realHealthMonitor", async () => {
     mockRunChatCompletion.mockResolvedValue({
-      choices: [{ message: { role: "assistant", content: "Guion breve para escena 1" } }],
+      response: { choices: [{ message: { role: "assistant", content: "Guion breve para escena 1" } }] },
       routedModel: "gpt-4o-mini",
       routedPlatform: "openai",
       latencyMs: 150,
