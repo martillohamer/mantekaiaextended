@@ -880,3 +880,219 @@ export function MusicStudioPanel() {
     </PanelShell>
   )
 }
+
+
+// ──────────────────────────────────────────────────────────────────────
+// Video Studio — POST /v1/video/studio (binary video/mp4 response)
+// ──────────────────────────────────────────────────────────────────────
+export function VideoStudioPanel() {
+  const key = useApiKey()
+  const [title, setTitle] = useState('Guerra de la Triple Alianza')
+  const [script, setScript] = useState(
+    'A mediados del siglo diecinueve, Paraguay era una excepción en Sudamérica: sin deuda externa, con altos hornos propios, telégrafo y uno de los primeros ferrocarriles del continente.\n\nEn 1865, el equilibrio de la Cuenca del Plata saltó por los aires. Brasil, Argentina y Uruguay firmaron el Tratado de la Triple Alianza contra el gobierno de Francisco Solano López.\n\nDurante cinco años, el ejército paraguayo resistió en fortalezas como Humaitá y en batallas devastadoras como Tuyutí y Curupayty.\n\nTras la caída de Asunción y la batalla final en Cerro Corá en 1870, Paraguay quedó despoblado y en ruinas, dejando una huella imborrable en la historia de América.'
+  )
+  const [tier, setTier] = useState<'amateur' | 'normal' | 'profesional'>('normal')
+  const [musicGenre, setMusicGenre] = useState('Banda sonora')
+  const [musicPrompt, setMusicPrompt] = useState('')
+  const [burnSubtitles, setBurnSubtitles] = useState(true)
+  const [enableDucking, setEnableDucking] = useState(true)
+  const [uploadedImages, setUploadedImages] = useState<string[]>([])
+  const [fileNames, setFileNames] = useState<string[]>([])
+  const [videoUrl, setVideoUrl] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [via, setVia] = useState('')
+
+  const onImagesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 8)
+    if (!files.length) return
+    setFileNames(files.map(f => f.name))
+
+    const readOne = (file: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('No se pudo leer imagen')))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+
+    const dataUrls = await Promise.all(files.map(readOne))
+    setUploadedImages(dataUrls)
+  }
+
+  const run = async () => {
+    setLoading(true); setError(''); setVia(''); setVideoUrl('')
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (key) {
+        headers['Authorization'] = `Bearer ${key}`
+        headers['x-api-key'] = key
+      }
+
+      const res: Response = await fetch('/v1/video/studio', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          title: title.trim() || undefined,
+          script: script.trim(),
+          tier,
+          music_genre: musicGenre,
+          music_prompt: musicPrompt.trim() || undefined,
+          burn_subtitles: burnSubtitles,
+          enable_ducking: enableDucking,
+          images: uploadedImages.length ? uploadedImages : undefined,
+        }),
+      })
+
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}))
+        throw new Error(j.error?.message || `HTTP ${res.status}`)
+      }
+
+      setVia(res.headers.get('X-Routed-Via') || `local-video-studio/${tier}`)
+      const blob = await res.blob()
+      setVideoUrl(URL.createObjectURL(blob))
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <PanelShell
+      title="Video Studio Todo-en-Uno (.mp4)"
+      hint="Sube tus imágenes o deja que las genere automáticamente, pega tu guion, elige el estilo musical y genera el .mp4 final con movimiento suave, subtítulos quemados opcionales y ducking en ffmpeg."
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Título del vídeo</label>
+          <input
+            type="text"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Calidad de render</label>
+          <select
+            value={tier}
+            onChange={e => setTier(e.target.value as 'amateur' | 'normal' | 'profesional')}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            <option value="amateur">Amateur — 540p rápido</option>
+            <option value="normal">Normal — 720p equilibrado</option>
+            <option value="profesional">Profesional — 720p 30fps master</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Estilo musical de fondo</label>
+          <select
+            value={musicGenre}
+            onChange={e => setMusicGenre(e.target.value)}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            {MUSIC_STYLE_GROUPS.map(g => (
+              <optgroup key={g.group} label={g.group}>
+                {g.styles.map(st => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            Imágenes de escena (opcional — si no subes o faltan, se generan solas)
+          </label>
+          <input
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={onImagesChange}
+            className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1.5 file:text-xs file:font-medium hover:file:bg-accent"
+          />
+          {fileNames.length > 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {fileNames.length} imagen(es): {fileNames.join(', ')}
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            Dirección extra para la música (opcional)
+          </label>
+          <input
+            type="text"
+            value={musicPrompt}
+            onChange={e => setMusicPrompt(e.target.value)}
+            placeholder="Ej. Percusión grave solemne y cuerdas dramáticas..."
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-muted-foreground mb-1">
+          Guion narrado (separa bloques con línea en blanco para controlar cada escena)
+        </label>
+        <textarea
+          value={script}
+          onChange={e => setScript(e.target.value)}
+          rows={6}
+          className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring/50"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-5 text-xs">
+        <label className="inline-flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={burnSubtitles}
+            onChange={e => setBurnSubtitles(e.target.checked)}
+            className="h-4 w-4 rounded border"
+          />
+          <span>Subtítulos quemados en el vídeo</span>
+        </label>
+
+        <label className="inline-flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={enableDucking}
+            onChange={e => setEnableDucking(e.target.checked)}
+            className="h-4 w-4 rounded border"
+          />
+          <span>Ducking automático de música bajo la voz (ffmpeg)</span>
+        </label>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button onClick={run} disabled={loading || script.trim().length < 10} size="sm">
+          {loading ? 'Ensamblando .mp4…' : 'Generar vídeo (.mp4)'}
+        </Button>
+        <RoutedBadge via={via} />
+      </div>
+
+      {error && <ErrorBox msg={error} />}
+      {videoUrl && (
+        <div className="space-y-2">
+          <video controls src={videoUrl} className="w-full rounded-md border bg-black" />
+          <a
+            href={videoUrl}
+            download="manteka-video-studio.mp4"
+            className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
+          >
+            Descargar vídeo (.mp4)
+          </a>
+        </div>
+      )}
+    </PanelShell>
+  )
+}

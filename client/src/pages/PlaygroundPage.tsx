@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { PageHeader } from '@/components/page-header'
 import ImageEditPanel from './playground/ImageEditPanel'
 import {
-  ImageGenPanel, TtsPanel, MusicStudioPanel, SttPanel, EmbeddingPanel, RerankPanel,
+  ImageGenPanel, TtsPanel, MusicStudioPanel, VideoStudioPanel, SttPanel, EmbeddingPanel, RerankPanel,
 } from './playground/ModalityPanels'
 
 interface FallbackEntry {
@@ -31,7 +31,7 @@ interface ChatMessage {
   }
 }
 
-type Mode = 'chat' | 'image-gen' | 'image-edit' | 'tts' | 'music' | 'stt' | 'embedding' | 'rerank'
+type Mode = 'chat' | 'image-gen' | 'image-edit' | 'tts' | 'music' | 'video' | 'stt' | 'embedding' | 'rerank'
 
 const MODES: { id: Mode; label: string }[] = [
   { id: 'chat',       label: 'Chat' },
@@ -49,6 +49,7 @@ const MODE_HINTS: Record<Mode, string> = {
   'image-gen': 'Generate images from a text prompt through the router.',
   'image-edit': 'Edit images with inpainting (paint mask) or extend canvases with outpainting.',
   tts: 'Synthesise speech from text (Cloudflare MeloTTS).',
+  video: 'Ensambla un .mp4 con escenas, narración TTS, música con ducking y subtítulos quemados en ffmpeg.',
   music: 'Generate tracks in Amateur, Normal or Pro tiers, reinterpret audio/MIDI, and prep DJ BPM/Camelot tracks.',
   stt: 'Transcribe an uploaded audio file (Cloudflare Whisper).',
   embedding: 'Vectorise text into an embedding through the router.',
@@ -323,6 +324,7 @@ export default function PlaygroundPage() {
           {mode === 'image-gen' && <ImageGenPanel />}
           {mode === 'tts' && <TtsPanel />}
           {mode === 'music' && <MusicStudioPanel />}
+          {mode === 'video' && <VideoStudioPanel />}
           {mode === 'stt' && <SttPanel />}
           {mode === 'embedding' && <EmbeddingPanel />}
           {mode === 'rerank' && <RerankPanel />}
