@@ -1,8 +1,16 @@
 import { Router, type Request } from "express";
+import { ZodError } from "zod";
 import { runPipeline } from "../lib/runPipeline.js";
 import { normalizeRoutingProfile, ROUTING_PROFILES } from "../lib/routingProfiles.js";
 import { responseCache } from "../lib/responseCache.js";
 import { sessionMemory } from "../lib/sessionMemory.js";
+import {
+  createCustomPipeline,
+  deleteCustomPipeline,
+  getCustomPipelineById,
+  listCustomPipelines,
+} from "../lib/customPipelines.js";
+import { formatSessionAsJson, formatSessionAsMarkdown } from "../lib/sessionExport.js";
 
 const router = Router();
 
@@ -53,18 +61,28 @@ function resolveStepsAndProfile(req: Request) {
   const pipelineId = typeof body.pipelineId === "string" ? body.pipelineId : undefined;
   const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
   const headerProfile = req.headers["x-routing-profile"];
-  const routingProfile = normalizeRoutingProfile(body.routingProfile ?? headerProfile);
 
   let steps;
+  let defaultCustomProfile;
   if (pipelineId) {
-    const pipeline = predefinedPipelines.find((p) => p.id === pipelineId);
-    if (!pipeline) {
-      return { error: "Pipeline not found" as const };
+    const builtin = predefinedPipelines.find((p) => p.id === pipelineId);
+    if (builtin) {
+      steps = builtin.steps;
+    } else {
+      const custom = getCustomPipelineById(pipelineId);
+      if (!custom) {
+        return { error: "Pipeline not found" as const };
+      }
+      steps = custom.steps;
+      defaultCustomProfile = custom.defaultProfile;
     }
-    steps = pipeline.steps;
   } else {
     steps = body.steps;
   }
+
+  const routingProfile = normalizeRoutingProfile(
+    body.routingProfile ?? headerProfile ?? defaultCustomProfile
+  );
 
   return {
     pipelineId,
@@ -80,8 +98,36 @@ function resolveStepsAndProfile(req: Request) {
 router.get("/v1/pipelines", (_req, res) => {
   res.json({
     pipelines: predefinedPipelines.map((p) => p.id),
+    customPipelines: listCustomPipelines(),
     routingProfiles: ROUTING_PROFILES,
   });
+});
+
+router.get("/v1/pipelines/custom", (_req, res) => {
+  res.json({ customPipelines: listCustomPipelines() });
+});
+
+router.post("/v1/pipelines/custom", (req, res, next) => {
+  try {
+    const created = createCustomPipeline(req.body);
+    res.status(201).json({ pipeline: created });
+  } catch (err) {
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: "Payload de pipeline personalizado inválido", details: err.issues });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.delete("/v1/pipelines/custom/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const deleted = deleteCustomPipeline(id);
+  if (!deleted) {
+    res.status(404).json({ error: "Pipeline personalizado no encontrado", id });
+    return;
+  }
+  res.json({ id, deleted: true });
 });
 
 router.get("/v1/cache/stats", (_req, res) => {
@@ -105,6 +151,23 @@ router.get("/v1/sessions/:sessionId", (req, res) => {
     sessionId,
     messages: sessionMemory.getMessages(sessionId),
   });
+});
+
+router.get("/v1/sessions/:sessionId/export", (req, res) => {
+  const sessionId = String(req.params.sessionId || "").trim();
+  const format = String(req.query.format || "md").toLowerCase();
+  const messages = sessionMemory.getMessages(sessionId);
+
+  if (format === "json") {
+    res.setHeader("Content-Disposition", `attachment; filename="${sessionId}.json"`);
+    res.json(formatSessionAsJson(sessionId, messages));
+    return;
+  }
+
+  const md = formatSessionAsMarkdown(sessionId, messages);
+  res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${sessionId}.md"`);
+  res.send(md);
 });
 
 router.delete("/v1/sessions/:sessionId", (req, res) => {
