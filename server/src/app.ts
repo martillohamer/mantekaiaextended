@@ -21,6 +21,7 @@ import { modelStatusRouter } from './routes/modelstatus.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { usageRouter } from './routes/usage.js';
 import { pricingRouter } from './routes/pricing.js';
+import pipelinesRouter from './routes/pipelines.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -73,6 +74,7 @@ export function createApp() {
   // internally, expecting consumer to hit /v1/embeddings)
   app.use('/v1', embeddingsRouter);
   app.use('/v1', rerankRouter);
+  app.use('/', pipelinesRouter);
   app.use('/v1', proxyRouter);
 
   // Health check

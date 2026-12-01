@@ -1,0 +1,63 @@
+import { Router } from 'express';
+import { runPipeline } from '../lib/runPipeline.js';
+import { errorHandler } from '../middleware/errorHandler.js';
+
+const router = Router();
+
+const predefinedPipelines = [
+  {
+    id: 'voice-to-reply',
+    steps: [
+      { type: 'stt', outputKey: 'transcription' },
+      { type: 'llm', inputKey: 'transcription', outputKey: 'response' },
+      { type: 'tts', inputKey: 'response', outputKey: 'audio' },
+    ],
+  },
+  {
+    id: 'prompt-to-visual-brief',
+    steps: [
+      { type: 'llm', outputKey: 'prompt' },
+      { type: 'image', inputKey: 'prompt', outputKey: 'image' },
+    ],
+  },
+  {
+    id: 'voice-brief',
+    steps: [
+      { type: 'stt', outputKey: 'transcription' },
+      { type: 'llm', inputKey: 'transcription', outputKey: 'script' },
+      { type: 'tts', inputKey: 'script', outputKey: 'audio' },
+      { type: 'image', inputKey: 'script', outputKey: 'image' },
+    ],
+  },
+];
+
+router.get('/v1/pipelines', (req, res) => {
+  res.json({ pipelines: predefinedPipelines.map(p => p.id) });
+});
+
+router.post('/v1/pipelines/run', async (req, res, next) => {
+  try {
+    const pipelineId = req.body.pipelineId;
+    let steps;
+
+    if (pipelineId) {
+      const pipeline = predefinedPipelines.find(p => p.id === pipelineId);
+      if (!pipeline) {
+        return res.status(404).json({ error: 'Pipeline not found' });
+      }
+      steps = pipeline.steps;
+    } else {
+      steps = req.body.steps;
+    }
+
+    const result = await runPipeline({ pipelineId, steps });
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Asegurar que el errorHandler esté registrado
+router.use(errorHandler);
+
+export default router;
