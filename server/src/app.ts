@@ -43,6 +43,7 @@ export function createApp() {
   app.use('/v1/chat/completions', express.json({ limit: '25mb' }));
   app.use('/v1/images', express.json({ limit: '25mb' }));
   app.use('/v1/audio', express.json({ limit: '30mb' }));
+  app.use('/v1/pipelines', express.json({ limit: '25mb' }));
   // /v1/embeddings: batches of up to ~2048 strings × 8K chars ≈ 16MB; cap at 20MB.
   app.use('/v1/embeddings', express.json({ limit: '20mb' }));
   // /v1/rerank: 1000 docs × 16K chars ≈ 16MB; cap at 20MB

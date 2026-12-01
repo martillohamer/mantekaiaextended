@@ -15,7 +15,8 @@ const recentClientWarn = new Map<string, number>();
 const CLIENT_WARN_THROTTLE_MS = 60_000;
 
 export function errorHandler(err: Error, req: Request, res: Response, next: NextFunction) {
-  const status = (err as any).status ?? (err as any).statusCode ?? 500;
+  const isZodError = err.name === 'ZodError';
+  const status = (err as any).status ?? (err as any).statusCode ?? (isZodError ? 400 : 500);
   const isBodyParserSyntax = err instanceof SyntaxError && 'body' in (err as any);
 
   if (status >= 500) {

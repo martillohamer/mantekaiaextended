@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import { runPipeline } from '../lib/runPipeline.js';
-import { errorHandler } from '../middleware/errorHandler.js';
 
 const router = Router();
 
@@ -31,13 +30,14 @@ const predefinedPipelines = [
   },
 ];
 
-router.get('/v1/pipelines', (req, res) => {
+router.get('/v1/pipelines', (_req, res) => {
   res.json({ pipelines: predefinedPipelines.map(p => p.id) });
 });
 
 router.post('/v1/pipelines/run', async (req, res, next) => {
   try {
-    const pipelineId = req.body.pipelineId;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const pipelineId = typeof body.pipelineId === 'string' ? body.pipelineId : undefined;
     let steps;
 
     if (pipelineId) {
@@ -47,17 +47,19 @@ router.post('/v1/pipelines/run', async (req, res, next) => {
       }
       steps = pipeline.steps;
     } else {
-      steps = req.body.steps;
+      steps = body.steps;
     }
 
-    const result = await runPipeline({ pipelineId, steps });
+    const result = await runPipeline({
+      pipelineId,
+      steps,
+      input: body.input,
+      continueOnError: body.continueOnError,
+    });
     res.json(result);
   } catch (error) {
     next(error);
   }
 });
-
-// Asegurar que el errorHandler esté registrado
-router.use(errorHandler);
 
 export default router;
