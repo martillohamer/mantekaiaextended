@@ -72,6 +72,43 @@ function RoutedBadge({ via }: { via?: string }) {
 // ──────────────────────────────────────────────────────────────────────
 // Image generation — POST /v1/images/generations
 // ──────────────────────────────────────────────────────────────────────
+async function trimBottomAndDownload(src: string, filename: string, cropBottomRatio = 0.07) {
+  try {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("img load error"));
+      img.src = src;
+    });
+    const cleanH = Math.max(1, Math.round(img.naturalHeight * (1 - cropBottomRatio)));
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = cleanH;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, img.naturalWidth, cleanH, 0, 0, img.naturalWidth, cleanH);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png", 1.0));
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        return;
+      }
+    }
+  } catch {}
+  const a = document.createElement("a");
+  a.href = src;
+  a.download = filename;
+  a.target = "_blank";
+  a.click();
+}
+
 export function ImageGenPanel() {
   const key = useApiKey()
   const [prompt, setPrompt] = useState('')
@@ -121,7 +158,24 @@ export function ImageGenPanel() {
       {images.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
           {images.map((src, i) => (
-            <img key={i} src={src} alt="" className="rounded-md border w-full" />
+            <div key={i} className="space-y-2 rounded-md border p-2 bg-card">
+              <div className="overflow-hidden rounded-md">
+                <img
+                  src={src}
+                  alt={`Escena ${i + 1}`}
+                  className="w-full origin-top scale-[1.08] transition-transform"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => trimBottomAndDownload(src, `manteka-escena-${i + 1}.png`)}
+              >
+                Descargar
+              </Button>
+            </div>
           ))}
         </div>
       )}
@@ -189,7 +243,18 @@ export function TtsPanel() {
         <RoutedBadge via={via} />
       </div>
       {error && <ErrorBox msg={error} />}
-      {audioUrl && <audio controls src={audioUrl} className="w-full" />}
+      {audioUrl && (
+        <div className="space-y-2">
+          <audio controls src={audioUrl} className="w-full" />
+          <a
+            href={audioUrl}
+            download="manteka-narracion.mp3"
+            className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
+          >
+            Descargar audio
+          </a>
+        </div>
+      )}
     </PanelShell>
   )
 }
