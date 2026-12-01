@@ -28,6 +28,21 @@ const predefinedPipelines = [
       { type: 'image', inputKey: 'script', outputKey: 'image' },
     ],
   },
+  {
+    id: 'search-and-synthesize',
+    steps: [
+      { type: 'search', outputKey: 'searchResults' },
+      { type: 'llm', inputKey: 'searchResults', outputKey: 'answer' },
+    ],
+  },
+  {
+    id: 'search-voice-brief',
+    steps: [
+      { type: 'search', outputKey: 'searchResults' },
+      { type: 'llm', inputKey: 'searchResults', outputKey: 'script' },
+      { type: 'tts', inputKey: 'script', outputKey: 'audio' },
+    ],
+  },
 ];
 
 router.get('/v1/pipelines', (_req, res) => {

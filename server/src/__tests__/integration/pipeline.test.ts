@@ -5,6 +5,7 @@ const mockRunAudioTranscription = vi.fn();
 const mockRunChatCompletion = vi.fn();
 const mockRunAudioSpeech = vi.fn();
 const mockRunImageGeneration = vi.fn();
+const mockRunWebSearch = vi.fn();
 
 vi.mock("../../lib/runAudioTranscription.js", () => ({
   runAudioTranscription: (...args: unknown[]) => mockRunAudioTranscription(...args),
@@ -20,6 +21,10 @@ vi.mock("../../lib/runAudioSpeech.js", () => ({
 
 vi.mock("../../lib/runImageGeneration.js", () => ({
   runImageGeneration: (...args: unknown[]) => mockRunImageGeneration(...args),
+}));
+
+vi.mock("../../lib/runWebSearch.js", () => ({
+  runWebSearch: (...args: unknown[]) => mockRunWebSearch(...args),
 }));
 
 import { createApp } from "../../app.js";
@@ -179,5 +184,59 @@ describe("Pipelines multimodales y salud real", () => {
 
     const penalty = realHealthMonitor.getPenalty("together", "flux-schnell");
     expect(penalty).toBeGreaterThan(0);
+  });
+
+  it("ejecuta el pipeline search-and-synthesize encadenando SearXNG con el LLM", async () => {
+    mockRunWebSearch.mockResolvedValue({
+      query: "novedades searxng 2026",
+      results: [
+        {
+          title: "SearXNG Docs",
+          url: "https://docs.searxng.org",
+          snippet: "Metabuscador privado autohospedado",
+          engine: "duckduckgo",
+        },
+      ],
+      text: "Resultados de busqueda web (SearXNG) para \"novedades searxng 2026\":\n\n[1] SearXNG Docs (https://docs.searxng.org)\nMetabuscador privado autohospedado",
+      routedPlatform: "searxng",
+      routedModel: "searvga-core",
+      latencyMs: 85,
+    });
+
+    mockRunChatCompletion.mockResolvedValue({
+      response: {
+        choices: [{ message: { role: "assistant", content: "SearXNG es un metabuscador privado autohospedado." } }],
+      },
+      routedModel: "command-a-03-2025",
+      routedPlatform: "cohere",
+      latencyMs: 310,
+    });
+
+    const res = await sendJson(app, "POST", "/v1/pipelines/run", {
+      pipelineId: "search-and-synthesize",
+      input: { query: "novedades searxng 2026" },
+    });
+
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      pipelineId: string;
+      status: string;
+      results: Array<{ step: string; provider: string; model: string }>;
+    };
+
+    expect(body.pipelineId).toBe("search-and-synthesize");
+    expect(body.status).toBe("ok");
+    expect(body.results[0]).toMatchObject({ step: "search", provider: "searxng", model: "searvga-core" });
+    expect(mockRunWebSearch).toHaveBeenCalledWith(expect.objectContaining({ query: "novedades searxng 2026" }));
+    expect(mockRunChatCompletion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          {
+            role: "user",
+            content: expect.stringContaining("Metabuscador privado autohospedado"),
+          },
+        ],
+      }),
+    );
   });
 });
