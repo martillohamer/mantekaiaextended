@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { audioTranscriptionSchema, runAudioTranscription } from '../lib/runAudioTranscription.js';
 import { audioSpeechSchema, runAudioSpeech } from '../lib/runAudioSpeech.js';
+import { audioMusicSchema, runAudioMusic } from '../lib/runAudioMusic.js';
 import { multipartAudioUpload, isMultipart, multipartAudioBody } from '../lib/multipartHelper.js';
 import { authenticateClient } from '../lib/clientAuth.js';
 import {
@@ -130,6 +131,33 @@ audioRouter.post('/speech', async (req: Request, res: Response) => {
       return;
     }
     console.error('[Speech] Unexpected error:', err);
+    res.status(500).json({ error: { message: 'Internal error', type: 'internal_error' } });
+  }
+});
+
+// POST /v1/audio/music — Local studio music generation, MIDI/audio reinterpretation & DJ remixing.
+audioRouter.post('/music', async (req: Request, res: Response) => {
+  if (!authenticate(req, res)) return;
+  const parsed = audioMusicSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        message: `Invalid request: ${parsed.error.errors.map(e => `${e.path.join('.')} ${e.message}`).join('; ')}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  try {
+    const result = await runAudioMusic(parsed.data);
+    res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
+    res.setHeader('X-Music-Tier', result.tier);
+    res.setHeader('X-Music-Mode', result.mode);
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Content-Length', String(result.audio.length));
+    res.send(result.audio);
+  } catch (err: any) {
+    console.error('[Music] Unexpected error:', err);
     res.status(500).json({ error: { message: 'Internal error', type: 'internal_error' } });
   }
 });

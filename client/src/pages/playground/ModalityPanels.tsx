@@ -445,3 +445,220 @@ export function RerankPanel() {
     </PanelShell>
   )
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// Music & DJ Studio — POST /v1/audio/music (binary audio response)
+// ──────────────────────────────────────────────────────────────────────
+const MUSIC_TIERS: { id: 'amateur' | 'normal' | 'profesional'; label: string; desc: string }[] = [
+  { id: 'amateur',     label: 'Amateur',     desc: 'Boceto rápido y ligero' },
+  { id: 'normal',      label: 'Normal',      desc: 'Base equilibrada para escenas' },
+  { id: 'profesional', label: 'Profesional', desc: 'Mayor detalle y masterización' },
+]
+
+const MUSIC_MODES: { id: 'text-to-music' | 'reinterpret' | 'dj-remix'; label: string }[] = [
+  { id: 'text-to-music', label: 'Desde texto' },
+  { id: 'reinterpret',   label: 'Reinterpretar audio / MIDI' },
+  { id: 'dj-remix',      label: 'Adaptar para DJ (BPM / Camelot)' },
+]
+
+const CAMELOT_KEYS = [
+  '', '1A', '1B', '2A', '2B', '3A', '3B', '4A', '4B',
+  '5A', '5B', '6A', '6B', '7A', '7B', '8A', '8B',
+  '9A', '9B', '10A', '10B', '11A', '11B', '12A', '12B',
+]
+
+export function MusicStudioPanel() {
+  const key = useApiKey()
+  const [prompt, setPrompt] = useState('')
+  const [tier, setTier] = useState<'amateur' | 'normal' | 'profesional'>('normal')
+  const [studioMode, setStudioMode] = useState<'text-to-music' | 'reinterpret' | 'dj-remix'>('text-to-music')
+  const [bpm, setBpm] = useState('')
+  const [camelot, setCamelot] = useState('')
+  const [durationSec, setDurationSec] = useState('18')
+  const [audioDataUrl, setAudioDataUrl] = useState('')
+  const [sourceName, setSourceName] = useState('')
+  const [audioUrl, setAudioUrl] = useState('')
+  const [extension, setExtension] = useState('mp3')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [via, setVia] = useState('')
+
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setSourceName(file.name)
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAudioDataUrl(reader.result)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const run = async () => {
+    setLoading(true); setError(''); setVia(''); setAudioUrl('')
+    try {
+      const parsedBpm = bpm.trim() ? Number(bpm) : undefined
+      const parsedDuration = durationSec.trim() ? Number(durationSec) : undefined
+      const body: Record<string, unknown> = {
+        prompt: prompt.trim(),
+        tier,
+        mode: studioMode,
+        duration_sec: parsedDuration && Number.isFinite(parsedDuration) ? parsedDuration : undefined,
+        bpm: parsedBpm && Number.isFinite(parsedBpm) ? parsedBpm : undefined,
+        camelot: camelot || undefined,
+      }
+      if (audioDataUrl) {
+        body.audio = audioDataUrl
+      }
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (key) {
+        headers['Authorization'] = `Bearer ${key}`
+        headers['x-api-key'] = key
+      }
+      const res: Response = await fetch('/v1/audio/music', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}))
+        throw new Error(j.error?.message || `HTTP ${res.status}`)
+      }
+      setVia(res.headers.get('X-Routed-Via') || `local-studio/${tier}`)
+      const ct = res.headers.get('Content-Type') || 'audio/mpeg'
+      setExtension(ct.includes('wav') ? 'wav' : 'mp3')
+      const blob = await res.blob()
+      setAudioUrl(URL.createObjectURL(blob))
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <PanelShell
+      title="Estudio de Música, MIDI y DJ"
+      hint="Genera pistas desde texto en niveles Amateur, Normal o Profesional, reinterpreta audio o MIDI y ajusta BPM o clave Camelot para tu mesa de DJ."
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Nivel de calidad</label>
+          <select
+            value={tier}
+            onChange={e => setTier(e.target.value as 'amateur' | 'normal' | 'profesional')}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            {MUSIC_TIERS.map(t => (
+              <option key={t.id} value={t.id}>{t.label} — {t.desc}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Modo de estudio</label>
+          <select
+            value={studioMode}
+            onChange={e => setStudioMode(e.target.value as 'text-to-music' | 'reinterpret' | 'dj-remix')}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            {MUSIC_MODES.map(m => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label className="block text-xs font-medium text-muted-foreground mb-1">BPM</label>
+            <input
+              type="number"
+              min={60}
+              max={190}
+              value={bpm}
+              onChange={e => setBpm(e.target.value)}
+              placeholder="120"
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted-foreground mb-1">Camelot</label>
+            <select
+              value={camelot}
+              onChange={e => setCamelot(e.target.value)}
+              className="h-9 w-full rounded-md border bg-background px-1.5 text-sm"
+            >
+              {CAMELOT_KEYS.map(ck => (
+                <option key={ck || 'auto'} value={ck}>{ck || 'Auto'}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted-foreground mb-1">Segs</label>
+            <input
+              type="number"
+              min={4}
+              max={120}
+              value={durationSec}
+              onChange={e => setDurationSec(e.target.value)}
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-muted-foreground mb-1">
+          Audio, instrumento o archivo MIDI de referencia (opcional)
+        </label>
+        <input
+          type="file"
+          accept="audio/*,.mid,.midi"
+          onChange={onFileChange}
+          className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1.5 file:text-xs file:font-medium hover:file:bg-accent"
+        />
+        {sourceName && (
+          <p className="mt-1 text-xs text-muted-foreground">Cargado: {sourceName}</p>
+        )}
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-muted-foreground mb-1">
+          Descripción musical, variación o dirección de sesión DJ
+        </label>
+        <textarea
+          value={prompt}
+          onChange={e => setPrompt(e.target.value)}
+          placeholder="Banda sonora histórica solemne con percusión grave y cuerdas, o base melódica de club con variación original..."
+          rows={3}
+          className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring/50"
+        />
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button onClick={run} disabled={loading || !prompt.trim()} size="sm">
+          {loading ? 'Generando pista…' : 'Generar música'}
+        </Button>
+        <RoutedBadge via={via} />
+      </div>
+
+      {error && <ErrorBox msg={error} />}
+      {audioUrl && (
+        <div className="space-y-2">
+          <audio controls src={audioUrl} className="w-full" />
+          <a
+            href={audioUrl}
+            download={`manteka-studio-${tier}.${extension}`}
+            className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
+          >
+            Descargar pista (.{extension})
+          </a>
+        </div>
+      )}
+    </PanelShell>
+  )
+}
