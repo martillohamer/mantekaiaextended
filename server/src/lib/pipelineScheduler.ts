@@ -20,6 +20,7 @@ export interface PipelineScheduleRecord {
   webhookType: WebhookTargetType;
   outputFormat?: ScheduleOutputFormat;
   onlyNotifyOnChange?: boolean;
+  saveQuota?: boolean;
   lastSummaryHash?: string;
   webhookSecret?: string;
   telegramChatId?: string;
@@ -43,6 +44,7 @@ const createScheduleSchema = z.object({
   webhookType: z.enum(["generic", "discord", "telegram", "n8n"]).optional(),
   outputFormat: z.enum(["summary", "voice_script", "draft"]).optional(),
   onlyNotifyOnChange: z.boolean().optional(),
+  saveQuota: z.boolean().optional(),
   webhookSecret: z.string().max(256).optional(),
   telegramChatId: z.string().max(128).optional(),
   enabled: z.boolean().optional(),
@@ -90,6 +92,7 @@ function ensureSchedulesTable(): void {
       webhook_type TEXT NOT NULL DEFAULT "generic",
       output_format TEXT NOT NULL DEFAULT "summary",
       only_notify_on_change INTEGER NOT NULL DEFAULT 0,
+      save_quota INTEGER NOT NULL DEFAULT 0,
       last_summary_hash TEXT,
       webhook_secret TEXT,
       telegram_chat_id TEXT,
@@ -170,6 +173,7 @@ function rowToSchedule(row: Record<string, unknown>): PipelineScheduleRecord {
     webhookType: (row.webhook_type as WebhookTargetType) || "generic",
     outputFormat: (row.output_format as ScheduleOutputFormat) || "summary",
     onlyNotifyOnChange: Number(row.only_notify_on_change) === 1,
+    saveQuota: Number(row.save_quota) === 1,
     lastSummaryHash: row.last_summary_hash ? String(row.last_summary_hash) : undefined,
     webhookSecret: row.webhook_secret ? String(row.webhook_secret) : undefined,
     telegramChatId: row.telegram_chat_id ? String(row.telegram_chat_id) : undefined,
@@ -215,12 +219,13 @@ export function createPipelineSchedule(rawInput: unknown): PipelineScheduleRecor
   const webhookType: WebhookTargetType = parsed.webhookType ?? "generic";
   const outputFormat: ScheduleOutputFormat = parsed.outputFormat ?? "summary";
   const onlyNotifyOnChange = Boolean(parsed.onlyNotifyOnChange);
+  const saveQuota = Boolean(parsed.saveQuota);
   const enabled = parsed.enabled !== false;
 
   db.prepare(
     `INSERT INTO pipeline_schedules
-      (id, name, pipeline_id, routing_profile, input_json, interval_minutes, cron_expr, webhook_url, webhook_type, output_format, only_notify_on_change, webhook_secret, telegram_chat_id, enabled, next_run_at, run_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      (id, name, pipeline_id, routing_profile, input_json, interval_minutes, cron_expr, webhook_url, webhook_type, output_format, only_notify_on_change, save_quota, webhook_secret, telegram_chat_id, enabled, next_run_at, run_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
   ).run(
     id,
     parsed.name.trim(),
@@ -233,6 +238,7 @@ export function createPipelineSchedule(rawInput: unknown): PipelineScheduleRecor
     webhookType,
     outputFormat,
     onlyNotifyOnChange ? 1 : 0,
+    saveQuota ? 1 : 0,
     parsed.webhookSecret?.trim() || null,
     parsed.telegramChatId?.trim() || null,
     enabled ? 1 : 0,
@@ -418,10 +424,13 @@ export async function dispatchScheduleWebhook(params: {
   };
 }
 
-export async function executeScheduleNow(scheduleId: string): Promise<{
+export async function executeScheduleNow(scheduleId: string, opts?: { dryRun?: boolean }): Promise<{
   schedule: PipelineScheduleRecord;
   runResult?: PipelineRunResult;
   webhookResult?: { ok: boolean; statusCode: number; responseText: string };
+  dryRun?: boolean;
+  previewText?: string;
+  wouldSkipWebhook?: boolean;
 }> {
   ensureSchedulesTable();
   const schedule = getPipelineScheduleById(scheduleId);
@@ -469,6 +478,17 @@ export async function executeScheduleNow(scheduleId: string): Promise<{
 
     let webhookResult: { ok: boolean; statusCode: number; responseText: string } | undefined;
     let webhookErr: string | null = null;
+
+    if (opts?.dryRun) {
+      return {
+        schedule,
+        runResult,
+        webhookResult: { ok: true, statusCode: 200, responseText: "dry_run_no_webhook" },
+        dryRun: true,
+        previewText: summaryText,
+        wouldSkipWebhook: unchanged,
+      };
+    }
 
     if (schedule.webhookUrl && !unchanged) {
       try {

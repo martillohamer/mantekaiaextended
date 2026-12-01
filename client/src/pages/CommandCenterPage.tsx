@@ -26,6 +26,7 @@ interface PipelineScheduleRecord {
   webhookType: WebhookTargetType;
   outputFormat?: "summary" | "voice_script" | "draft";
   onlyNotifyOnChange?: boolean;
+  saveQuota?: boolean;
   webhookSecret?: string;
   telegramChatId?: string;
   enabled: boolean;
@@ -280,6 +281,7 @@ export default function CommandCenterPage() {
   const [schedCronExpr, setSchedCronExpr] = useState<string>("");
   const [schedOutputFormat, setSchedOutputFormat] = useState<"summary" | "voice_script" | "draft">("summary");
   const [schedOnlyNotifyOnChange, setSchedOnlyNotifyOnChange] = useState<boolean>(false);
+  const [schedSaveQuota, setSchedSaveQuota] = useState<boolean>(false);
   const [schedWebhookType, setSchedWebhookType] = useState<WebhookTargetType>("discord");
   const [schedWebhookUrl, setSchedWebhookUrl] = useState<string>("");
   const [schedWebhookSecret, setSchedWebhookSecret] = useState<string>("");
@@ -524,6 +526,7 @@ export default function CommandCenterPage() {
           webhookType: schedWebhookType,
           outputFormat: schedOutputFormat,
           onlyNotifyOnChange: schedOnlyNotifyOnChange,
+          saveQuota: schedSaveQuota,
           webhookUrl: schedWebhookUrl.trim() || undefined,
           webhookSecret: schedWebhookSecret.trim() || undefined,
           telegramChatId: schedTelegramChatId.trim() || undefined,
@@ -1675,6 +1678,18 @@ export default function CommandCenterPage() {
                     Solo notificar si cambia algo (diff)
                   </Label>
                 </div>
+                <div className="flex items-center gap-2 pt-5">
+                  <input
+                    id="sched-quota-toggle"
+                    type="checkbox"
+                    checked={schedSaveQuota}
+                    onChange={(e) => setSchedSaveQuota(e.target.checked)}
+                    className="rounded border-input"
+                  />
+                  <Label htmlFor="sched-quota-toggle" className="text-xs cursor-pointer">
+                    Ahorro de cuota (evita reasoning pesado)
+                  </Label>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1760,7 +1775,7 @@ export default function CommandCenterPage() {
                       <TableCell className="text-xs">
                         {sc.webhookUrl ? (
                           <Badge variant="secondary" className="uppercase text-[10px]">
-                            {sc.webhookType} · {sc.outputFormat ?? "summary"}{sc.onlyNotifyOnChange ? " · diff" : ""}
+                            {sc.webhookType} · {sc.outputFormat ?? "summary"}{sc.onlyNotifyOnChange ? " · diff" : ""}{sc.saveQuota ? " · cuota" : ""}
                           </Badge>
                         ) : (
                           <span className="text-muted-foreground">Solo historial</span>
