@@ -8,6 +8,15 @@ services:
     environment:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in your .env}
       PORT: "3001"
+      SEARXNG_URL: ${SEARXNG_URL:-http://searvga_core:8080}
     volumes:
       - ./data:/app/server/data
+    networks:
+      - default
+      - searxng_net
     restart: unless-stopped
+
+networks:
+  searxng_net:
+    external: true
+    name: searxng-nextgen-ubuntu_default

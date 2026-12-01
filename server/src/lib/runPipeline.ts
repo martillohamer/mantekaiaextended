@@ -3,10 +3,11 @@ import { runChatCompletion } from './runChatCompletion.js';
 import { runImageGeneration } from './runImageGeneration.js';
 import { runAudioTranscription } from './runAudioTranscription.js';
 import { runAudioSpeech } from './runAudioSpeech.js';
+import { runWebSearch } from './runWebSearch.js';
 import { classifyError, recordExecutionTelemetry, type ErrorCategory } from '../services/realHealth.js';
 
 const pipelineStepSchema = z.object({
-  type: z.enum(['stt', 'tts', 'llm', 'image', 'embedding']),
+  type: z.enum(['stt', 'tts', 'llm', 'image', 'embedding', 'search']),
   inputKey: z.string().optional(),
   outputKey: z.string(),
   params: z.record(z.any()).optional(),
@@ -51,6 +52,7 @@ function extractTextFromValue(value: unknown): string {
   if (typeof rec.text === "string") return rec.text;
   if (typeof rec.content === "string") return rec.content;
   if (typeof rec.prompt === "string") return rec.prompt;
+  if (typeof rec.query === "string") return rec.query;
 
   // Salida estándar de runChatCompletion (OpenAI ChatCompletionResponse)
   if (Array.isArray(rec.choices) && rec.choices.length > 0) {
@@ -151,6 +153,17 @@ export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult>
             extractTextFromValue(inputData) ||
             (typeof p.input === "string" ? p.input : typeof p.text === "string" ? p.text : "");
           output = await runAudioSpeech({ ...(p as Record<string, unknown>), input: rawText });
+          break;
+        }
+        case 'search': {
+          const p = asRecord(step.params);
+          const rec = asRecord(inputData);
+          const rawQuery =
+            typeof rec.query === "string"
+              ? rec.query
+              : extractTextFromValue(inputData) ||
+                (typeof p.query === "string" ? p.query : typeof p.text === "string" ? p.text : "");
+          output = await runWebSearch({ ...(p as Record<string, unknown>), query: rawQuery });
           break;
         }
         default:
