@@ -12,6 +12,29 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type RoutingProfile = "auto" | "fast" | "reasoning" | "cheap";
+type WebhookTargetType = "generic" | "discord" | "telegram" | "n8n";
+
+interface PipelineScheduleRecord {
+  id: string;
+  name: string;
+  pipelineId: string;
+  routingProfile: RoutingProfile;
+  input: Record<string, unknown>;
+  intervalMinutes: number;
+  cronExpr?: string;
+  webhookUrl?: string;
+  webhookType: WebhookTargetType;
+  webhookSecret?: string;
+  telegramChatId?: string;
+  enabled: boolean;
+  lastRunAt?: number;
+  nextRunAt: number;
+  lastStatus?: "ok" | "partial_error" | "error";
+  lastError?: string;
+  runCount: number;
+  createdAt: number;
+}
+
 type StepType = "search" | "stt" | "llm" | "tts" | "image";
 
 interface ModelHealthEntry {
@@ -245,6 +268,22 @@ export default function CommandCenterPage() {
   const [builderError, setBuilderError] = useState<string>("");
   const [savingCustom, setSavingCustom] = useState<boolean>(false);
 
+  // Automatización programada & Webhooks (Fase 8)
+  const [scheduleFormOpen, setScheduleFormOpen] = useState<boolean>(false);
+  const [schedName, setSchedName] = useState<string>("");
+  const [schedPipelineId, setSchedPipelineId] = useState<string>("search-and-synthesize");
+  const [schedProfile, setSchedProfile] = useState<RoutingProfile>("auto");
+  const [schedQuery, setSchedQuery] = useState<string>("");
+  const [schedInterval, setSchedInterval] = useState<number>(60);
+  const [schedCronExpr, setSchedCronExpr] = useState<string>("");
+  const [schedWebhookType, setSchedWebhookType] = useState<WebhookTargetType>("discord");
+  const [schedWebhookUrl, setSchedWebhookUrl] = useState<string>("");
+  const [schedWebhookSecret, setSchedWebhookSecret] = useState<string>("");
+  const [schedTelegramChatId, setSchedTelegramChatId] = useState<string>("");
+  const [schedMsg, setSchedMsg] = useState<string>("");
+  const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
+  const [runningScheduleId, setRunningScheduleId] = useState<string>("");
+
   // Filtros del historial persistente (Fase 7)
   const [historySearch, setHistorySearch] = useState<string>("");
   const [historyPipelineFilter, setHistoryPipelineFilter] = useState<string>("all");
@@ -285,6 +324,12 @@ export default function CommandCenterPage() {
         `/v1/pipelines/history?${params.toString()}`
       );
     },
+  });
+
+  const schedulesQuery = useQuery<{ schedules: PipelineScheduleRecord[] }>({
+    queryKey: ["command-center-schedules"],
+    queryFn: () => apiFetch<{ schedules: PipelineScheduleRecord[] }>("/v1/pipelines/schedules"),
+    refetchInterval: 15000,
   });
 
   const healthQuery = useQuery<HealthResponse>({
@@ -448,6 +493,104 @@ export default function CommandCenterPage() {
   async function clearAllHistoryRuns() {
     await apiFetch("/v1/pipelines/history", { method: "DELETE" });
     historyQuery.refetch();
+  }
+
+  async function createNewSchedule() {
+    setSchedMsg("");
+    if (!schedName.trim() || !schedQuery.trim()) {
+      setSchedMsg("Indica un nombre y una consulta o prompt de entrada.");
+      return;
+    }
+    setSavingSchedule(true);
+    try {
+      const targetPreset = allPresets.find((pr) => pr.id === schedPipelineId);
+      const inputPayload: Record<string, unknown> = targetPreset?.supportsSearch
+        ? { query: schedQuery.trim(), maxResults: 6 }
+        : { prompt: schedQuery.trim(), text: schedQuery.trim() };
+
+      await apiFetch("/v1/pipelines/schedules", {
+        method: "POST",
+        body: JSON.stringify({
+          name: schedName.trim(),
+          pipelineId: schedPipelineId,
+          routingProfile: schedProfile,
+          input: inputPayload,
+          intervalMinutes: schedInterval,
+          cronExpr: schedCronExpr.trim() || undefined,
+          webhookType: schedWebhookType,
+          webhookUrl: schedWebhookUrl.trim() || undefined,
+          webhookSecret: schedWebhookSecret.trim() || undefined,
+          telegramChatId: schedTelegramChatId.trim() || undefined,
+        }),
+      });
+      await schedulesQuery.refetch();
+      setSchedName("");
+      setSchedQuery("");
+      setSchedCronExpr("");
+      setScheduleFormOpen(false);
+    } catch (err) {
+      setSchedMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function testScheduleWebhook() {
+    setSchedMsg("");
+    if (!schedWebhookUrl.trim()) {
+      setSchedMsg("Introduce primero la URL del Webhook.");
+      return;
+    }
+    try {
+      const res = await apiFetch<{ result: { ok: boolean; statusCode: number; responseText: string } }>(
+        "/v1/pipelines/schedules/test-webhook",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            webhookUrl: schedWebhookUrl.trim(),
+            webhookType: schedWebhookType,
+            webhookSecret: schedWebhookSecret.trim() || undefined,
+            telegramChatId: schedTelegramChatId.trim() || undefined,
+            scheduleName: schedName.trim() || "Prueba SearXNG RePrivada 2 Plus",
+            pipelineId: schedPipelineId,
+          }),
+        }
+      );
+      setSchedMsg(
+        res.result.ok
+          ? `Webhook verificado OK (HTTP ${res.result.statusCode}).`
+          : `Webhook respondió HTTP ${res.result.statusCode}: ${res.result.responseText}`
+      );
+    } catch (err) {
+      setSchedMsg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function toggleScheduleEnabled(id: string, enabled: boolean) {
+    await apiFetch(`/v1/pipelines/schedules/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+    schedulesQuery.refetch();
+  }
+
+  async function triggerScheduleNow(id: string) {
+    setRunningScheduleId(id);
+    try {
+      await apiFetch(`/v1/pipelines/schedules/${encodeURIComponent(id)}/run-now`, {
+        method: "POST",
+      });
+      await Promise.all([schedulesQuery.refetch(), historyQuery.refetch()]);
+    } finally {
+      setRunningScheduleId("");
+    }
+  }
+
+  async function removeSchedule(id: string) {
+    await apiFetch(`/v1/pipelines/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    schedulesQuery.refetch();
   }
 
   async function resetSession() {
@@ -799,6 +942,7 @@ export default function CommandCenterPage() {
   const activeCooldowns = realHealthList.filter((m) => m.cooldownUntil > now).length;
   const cacheStats = cacheQuery.data;
   const historyRuns = historyQuery.data?.runs ?? [];
+  const schedulesList = schedulesQuery.data?.schedules ?? [];
 
   return (
     <div className="space-y-8">
@@ -1384,6 +1528,265 @@ export default function CommandCenterPage() {
           )}
         </div>
       </div>
+
+      {/* Automatización Programada (Cron / Intervalos) & Webhooks (Fase 8) */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Automatización Programada (Cron) & Webhooks</CardTitle>
+              <CardDescription className="text-xs mt-0.5">
+                Ejecuta búsquedas y síntesis periódicas en segundo plano y envía el resultado a Discord, Telegram o n8n.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant="outline">{schedulesList.length} tareas</Badge>
+              <Button
+                type="button"
+                size="sm"
+                variant={scheduleFormOpen ? "secondary" : "default"}
+                onClick={() => {
+                  setScheduleFormOpen((v) => !v);
+                  setSchedMsg("");
+                }}
+              >
+                {scheduleFormOpen ? "Cerrar formulario" : "+ Nueva tarea programada"}
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {scheduleFormOpen && (
+            <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Nombre de la tarea</Label>
+                  <Input
+                    value={schedName}
+                    onChange={(e) => setSchedName(e.target.value)}
+                    placeholder="Ej. Boletín diario IA & Linux"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Pipeline</Label>
+                  <select
+                    value={schedPipelineId}
+                    onChange={(e) => setSchedPipelineId(e.target.value)}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  >
+                    {allPresets.map((pr) => (
+                      <option key={`sched-p-${pr.id}`} value={pr.id}>
+                        {pr.title} ({pr.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Perfil LLM</Label>
+                  <select
+                    value={schedProfile}
+                    onChange={(e) => setSchedProfile(e.target.value as RoutingProfile)}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  >
+                    {ROUTING_PROFILE_OPTIONS.map((opt) => (
+                      <option key={`sched-prof-${opt.id}`} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Consulta SearXNG o Prompt periódico</Label>
+                <Input
+                  value={schedQuery}
+                  onChange={(e) => setSchedQuery(e.target.value)}
+                  placeholder="Ej. Noticias importantes de ciberseguridad y open source últimas 24h"
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Intervalo (minutos)</Label>
+                  <select
+                    value={schedInterval}
+                    onChange={(e) => setSchedInterval(Number(e.target.value))}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  >
+                    <option value={15}>Cada 15 minutos</option>
+                    <option value={60}>Cada 1 hora</option>
+                    <option value={360}>Cada 6 horas</option>
+                    <option value={720}>Cada 12 horas</option>
+                    <option value={1440}>Cada 24 horas</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Expresión Cron opcional (5 campos)</Label>
+                  <Input
+                    value={schedCronExpr}
+                    onChange={(e) => setSchedCronExpr(e.target.value)}
+                    placeholder="Ej. 0 9 * * * (todos los días 09:00)"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Formato de Webhook</Label>
+                  <select
+                    value={schedWebhookType}
+                    onChange={(e) => setSchedWebhookType(e.target.value as WebhookTargetType)}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  >
+                    <option value="discord">Discord Webhook (Embed)</option>
+                    <option value="telegram">Telegram Bot API</option>
+                    <option value="n8n">n8n / Automatización JSON</option>
+                    <option value="generic">Webhook JSON Genérico</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1 sm:col-span-2">
+                  <Label className="text-xs">URL del Webhook (opcional)</Label>
+                  <Input
+                    value={schedWebhookUrl}
+                    onChange={(e) => setSchedWebhookUrl(e.target.value)}
+                    placeholder="https://discord.com/api/webhooks/... o https://n8n.tudominio/webhook/..."
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {schedWebhookType === "telegram" ? "Telegram Chat ID" : "Secreto HMAC (opcional)"}
+                  </Label>
+                  {schedWebhookType === "telegram" ? (
+                    <Input
+                      value={schedTelegramChatId}
+                      onChange={(e) => setSchedTelegramChatId(e.target.value)}
+                      placeholder="-1001234567890"
+                      className="h-8 text-xs font-mono"
+                    />
+                  ) : (
+                    <Input
+                      value={schedWebhookSecret}
+                      onChange={(e) => setSchedWebhookSecret(e.target.value)}
+                      placeholder="Firma X-Signature-256"
+                      className="h-8 text-xs font-mono"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {schedMsg && (
+                <p className="text-xs font-medium text-muted-foreground bg-background border rounded px-2.5 py-1.5">
+                  {schedMsg}
+                </p>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                {schedWebhookUrl.trim() && (
+                  <Button type="button" size="sm" variant="outline" onClick={testScheduleWebhook}>
+                    Probar Webhook
+                  </Button>
+                )}
+                <Button type="button" size="sm" disabled={savingSchedule} onClick={createNewSchedule}>
+                  {savingSchedule ? "Guardando..." : "Guardar automatización"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {schedulesList.length === 0 ? (
+            <div className="text-center py-6 text-sm text-muted-foreground border border-dashed rounded-lg">
+              No hay tareas programadas todavía. Crea una para recibir resúmenes automáticos en Discord, Telegram o n8n.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Tarea / Pipeline</TableHead>
+                    <TableHead>Frecuencia</TableHead>
+                    <TableHead>Destino Webhook</TableHead>
+                    <TableHead>Próxima ejecución</TableHead>
+                    <TableHead>Estado</TableHead>
+                    <TableHead className="text-right">Acciones</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {schedulesList.map((sc) => (
+                    <TableRow key={sc.id}>
+                      <TableCell className="text-xs">
+                        <div className="font-medium">{sc.name}</div>
+                        <div className="text-muted-foreground">
+                          <code>{sc.pipelineId}</code> · {sc.runCount} ejecuciones
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs font-mono">
+                        {sc.cronExpr ? `cron: ${sc.cronExpr}` : `cada ${sc.intervalMinutes} min`}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {sc.webhookUrl ? (
+                          <Badge variant="secondary" className="uppercase text-[10px]">
+                            {sc.webhookType}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">Solo historial</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs whitespace-nowrap">
+                        {new Date(sc.nextRunAt).toLocaleString()}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={sc.enabled}
+                            onCheckedChange={(val) => toggleScheduleEnabled(sc.id, val)}
+                          />
+                          {sc.lastStatus && (
+                            <Badge
+                              variant={sc.lastStatus === "ok" ? "default" : "destructive"}
+                              className="text-[10px]"
+                            >
+                              {sc.lastStatus}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-7 px-2 text-xs"
+                            disabled={runningScheduleId === sc.id}
+                            onClick={() => triggerScheduleNow(sc.id)}
+                          >
+                            {runningScheduleId === sc.id ? "Ejecutando..." : "Ejecutar ahora"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-1.5 text-xs text-destructive"
+                            onClick={() => removeSchedule(sc.id)}
+                            title="Eliminar tarea"
+                          >
+                            ×
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Historial Persistente de Ejecuciones (Fase 7) */}
       <Card>
