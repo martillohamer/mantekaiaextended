@@ -1,3 +1,4 @@
+import { startPipelineScheduler } from './lib/pipelineScheduler.js';
 import './env.js';
 import { createApp } from './app.js';
 import { initDb } from './db/index.js';
@@ -23,6 +24,7 @@ async function main() {
     startBatchRetention();
     startImageRetention();
     startRequestsRetention();
+    startPipelineScheduler();
   });
 }
 

@@ -19,6 +19,15 @@ import {
   listPipelineRuns,
 } from "../lib/pipelineHistory.js";
 
+import {
+  createPipelineSchedule,
+  deletePipelineSchedule,
+  dispatchScheduleWebhook,
+  executeScheduleNow,
+  listPipelineSchedules,
+  updatePipelineSchedule,
+} from "../lib/pipelineScheduler.js";
+
 const router = Router();
 
 const predefinedPipelines = [
@@ -293,6 +302,79 @@ router.post("/v1/pipelines/run/stream", async (req, res) => {
       res.end();
     }
   }
+});
+
+
+// Automatización programada (Cron / Intervalos) y Webhooks (Fase 8)
+router.get("/v1/pipelines/schedules", (_req, res) => {
+  res.json({ schedules: listPipelineSchedules() });
+});
+
+router.post("/v1/pipelines/schedules", (req, res, next) => {
+  try {
+    const schedule = createPipelineSchedule(req.body);
+    res.status(201).json({ schedule });
+  } catch (err) {
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: "Payload de tarea programada inválido", details: err.issues });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.patch("/v1/pipelines/schedules/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const updated = updatePipelineSchedule(id, req.body ?? {});
+  if (!updated) {
+    res.status(404).json({ error: "Tarea programada no encontrada", id });
+    return;
+  }
+  res.json({ schedule: updated });
+});
+
+router.post("/v1/pipelines/schedules/:id/run-now", async (req, res, next) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const outcome = await executeScheduleNow(id);
+    res.json(outcome);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/v1/pipelines/schedules/test-webhook", async (req, res, next) => {
+  try {
+    const body = req.body ?? {};
+    const webhookUrl = String(body.webhookUrl || "").trim();
+    if (!webhookUrl) {
+      res.status(400).json({ error: "webhookUrl es obligatorio" });
+      return;
+    }
+    const result = await dispatchScheduleWebhook({
+      webhookUrl,
+      webhookType: body.webhookType || "generic",
+      webhookSecret: body.webhookSecret,
+      telegramChatId: body.telegramChatId,
+      scheduleName: body.scheduleName || "Prueba SearXNG RePrivada 2 Plus",
+      pipelineId: body.pipelineId || "search-and-synthesize",
+      status: "ok",
+      summaryText: "Mensaje de verificación desde SearXNG Buscador RePrivada 2 Plus (Fase 8).",
+    });
+    res.json({ result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete("/v1/pipelines/schedules/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const deleted = deletePipelineSchedule(id);
+  if (!deleted) {
+    res.status(404).json({ error: "Tarea programada no encontrada", id });
+    return;
+  }
+  res.json({ id, deleted: true });
 });
 
 export default router;
