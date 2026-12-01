@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type RoutingProfile = "auto" | "fast" | "reasoning" | "cheap";
+type StepType = "search" | "stt" | "llm" | "tts" | "image";
 
 interface ModelHealthEntry {
   platform: string;
@@ -48,6 +49,24 @@ interface CacheStatsResponse {
   };
 }
 
+interface CustomPipelineRecord {
+  id: string;
+  title: string;
+  description: string;
+  steps: Array<{
+    type: StepType;
+    inputKey?: string;
+    outputKey: string;
+  }>;
+  defaultProfile: RoutingProfile;
+  createdAt: number;
+}
+
+interface PipelinesCatalogResponse {
+  pipelines: string[];
+  customPipelines: CustomPipelineRecord[];
+}
+
 interface PipelineStepItem {
   stepIndex: number;
   step: string;
@@ -77,6 +96,8 @@ interface PipelinePreset {
   description: string;
   requiresAudio?: boolean;
   supportsSearch?: boolean;
+  isCustom?: boolean;
+  defaultProfile?: RoutingProfile;
   steps: string[];
   placeholder: string;
 }
@@ -92,7 +113,7 @@ const ROUTING_PROFILE_OPTIONS: Array<{
   { id: "cheap", label: "Económico", hint: "Prioriza cuotas gratuitas y coste cero" },
 ];
 
-const PIPELINE_PRESETS: PipelinePreset[] = [
+const BUILTIN_PIPELINE_PRESETS: PipelinePreset[] = [
   {
     id: "search-and-synthesize",
     title: "Búsqueda Web + Síntesis IA",
@@ -142,6 +163,8 @@ const STEP_LABELS: Record<string, string> = {
   image: "Imagen IA",
 };
 
+const BUILDER_STEP_TYPES: StepType[] = ["search", "stt", "llm", "tts", "image"];
+
 const ERROR_CATEGORY_LABELS: Record<string, string> = {
   rate_limit: "Cuota / 429",
   timeout: "Timeout",
@@ -165,13 +188,34 @@ function makeSessionId(): string {
   return `ses_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function triggerBlobDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function CommandCenterPage() {
-  const [selectedId, setSelectedId] = useState<string>(PIPELINE_PRESETS[0].id);
+  const [selectedId, setSelectedId] = useState<string>(BUILTIN_PIPELINE_PRESETS[0].id);
   const [routingProfile, setRoutingProfile] = useState<RoutingProfile>("auto");
   const [sessionId, setSessionId] = useState<string>(() => makeSessionId());
   const [useSessionMemory, setUseSessionMemory] = useState<boolean>(true);
   const [sessionMessagesCount, setSessionMessagesCount] = useState<number>(0);
   const [useCache, setUseCache] = useState<boolean>(true);
+
+  // Estado del constructor de presets personalizados
+  const [builderOpen, setBuilderOpen] = useState<boolean>(false);
+  const [customTitle, setCustomTitle] = useState<string>("");
+  const [customDescription, setCustomDescription] = useState<string>("");
+  const [customProfile, setCustomProfile] = useState<RoutingProfile>("auto");
+  const [customSteps, setCustomSteps] = useState<StepType[]>(["search", "llm"]);
+  const [builderError, setBuilderError] = useState<string>("");
+  const [savingCustom, setSavingCustom] = useState<boolean>(false);
 
   const [queryText, setQueryText] = useState<string>(
     "Últimos lanzamientos de modelos open source de inteligencia artificial"
@@ -191,7 +235,10 @@ export default function CommandCenterPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
-  const activePreset = PIPELINE_PRESETS.find((p) => p.id === selectedId) ?? PIPELINE_PRESETS[0];
+  const catalogQuery = useQuery<PipelinesCatalogResponse>({
+    queryKey: ["command-center-pipelines"],
+    queryFn: () => apiFetch<PipelinesCatalogResponse>("/v1/pipelines"),
+  });
 
   const healthQuery = useQuery<HealthResponse>({
     queryKey: ["command-center-health"],
@@ -205,12 +252,153 @@ export default function CommandCenterPage() {
     refetchInterval: 5000,
   });
 
+  const customPresets: PipelinePreset[] = (catalogQuery.data?.customPipelines ?? []).map((cp) => {
+    const stepTypes = cp.steps.map((s) => s.type);
+    return {
+      id: cp.id,
+      title: cp.title,
+      description: cp.description || `Flujo personalizado (${stepTypes.join(" → ")})`,
+      requiresAudio: stepTypes[0] === "stt",
+      supportsSearch: stepTypes[0] === "search",
+      isCustom: true,
+      defaultProfile: cp.defaultProfile,
+      steps: stepTypes,
+      placeholder:
+        stepTypes[0] === "search"
+          ? "Escribe la consulta para SearXNG..."
+          : "Escribe el prompt o entrada inicial del flujo...",
+    };
+  });
+
+  const allPresets = [...BUILTIN_PIPELINE_PRESETS, ...customPresets];
+  const activePreset = allPresets.find((p) => p.id === selectedId) ?? allPresets[0];
+
+  async function saveCustomPreset() {
+    setBuilderError("");
+    if (!customTitle.trim() || customSteps.length === 0) {
+      setBuilderError("Indica un título y al menos una etapa.");
+      return;
+    }
+    setSavingCustom(true);
+    try {
+      const builtSteps = customSteps.map((type, idx) => ({
+        type,
+        ...(idx > 0 ? { inputKey: `step_${idx - 1}` } : {}),
+        outputKey: `step_${idx}`,
+      }));
+
+      const created = await apiFetch<{ pipeline: CustomPipelineRecord }>("/v1/pipelines/custom", {
+        method: "POST",
+        body: JSON.stringify({
+          title: customTitle.trim(),
+          description: customDescription.trim(),
+          defaultProfile: customProfile,
+          steps: builtSteps,
+        }),
+      });
+
+      await catalogQuery.refetch();
+      setSelectedId(created.pipeline.id);
+      setRoutingProfile(created.pipeline.defaultProfile);
+      setCustomTitle("");
+      setCustomDescription("");
+      setCustomSteps(["search", "llm"]);
+      setBuilderOpen(false);
+    } catch (err) {
+      setBuilderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingCustom(false);
+    }
+  }
+
+  async function removeCustomPreset(id: string) {
+    await apiFetch(`/v1/pipelines/custom/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await catalogQuery.refetch();
+    if (selectedId === id) {
+      setSelectedId(BUILTIN_PIPELINE_PRESETS[0].id);
+    }
+  }
+
   async function resetSession() {
     if (sessionId) {
       await apiFetch(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }).catch(() => {});
     }
     setSessionId(makeSessionId());
     setSessionMessagesCount(0);
+  }
+
+  async function exportSessionFile(format: "md" | "json") {
+    const token = localStorage.getItem("myllm_token");
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+      { headers }
+    );
+    const text = await res.text();
+    triggerBlobDownload(
+      `${sessionId}.${format}`,
+      text,
+      format === "json" ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8"
+    );
+  }
+
+  function exportCurrentRunMarkdown() {
+    if (!runState) return;
+    const lines: string[] = [
+      `# Ejecución Pipeline · ${activePreset.title}`,
+      "",
+      `- **Pipeline ID:** \`${runState.pipelineId ?? activePreset.id}\``,
+      `- **Perfil de enrutamiento:** \`${runState.routingProfile}\``,
+      `- **Estado:** ${runState.status}`,
+      `- **Latencia total:** ${runState.totalLatencyMs} ms`,
+      `- **Fecha:** ${new Date().toISOString()}`,
+      "",
+      "---",
+      "",
+    ];
+
+    runState.results.forEach((step) => {
+      const out = step.output ?? {};
+      const textOut = extractLlmText(out);
+      lines.push(
+        `## Paso ${step.stepIndex + 1}: ${STEP_LABELS[step.step] ?? step.step} (${step.status} · ${step.latencyMs} ms${step.cached ? " · CACHE HIT" : ""})`
+      );
+      lines.push("");
+      if (step.provider) {
+        lines.push(`- **Proveedor / Modelo:** \`${step.provider}${step.model ? ` / ${step.model}` : ""}\``);
+      }
+      if (step.error) {
+        lines.push(`- **Error:** ${step.error}`);
+      }
+      if (Array.isArray(out.results)) {
+        lines.push("");
+        lines.push("### Fuentes SearXNG");
+        (out.results as Array<{ title: string; url: string; snippet: string }>).forEach((h, i) => {
+          lines.push(`${i + 1}. [${h.title}](${h.url}) — ${h.snippet}`);
+        });
+      }
+      if (textOut && step.step !== "search") {
+        lines.push("");
+        lines.push(textOut);
+      }
+      lines.push("");
+    });
+
+    triggerBlobDownload(
+      `pipeline-${activePreset.id}-${Date.now()}.md`,
+      lines.join("\n"),
+      "text/markdown;charset=utf-8"
+    );
+  }
+
+  function exportCurrentRunJson() {
+    if (!runState) return;
+    triggerBlobDownload(
+      `pipeline-${activePreset.id}-${Date.now()}.json`,
+      JSON.stringify(runState, null, 2),
+      "application/json;charset=utf-8"
+    );
   }
 
   async function clearAllCache() {
@@ -487,40 +675,179 @@ export default function CommandCenterPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Command Center · Pipelines, Caché TTL & Memoria de Sesión"
-        description="Orquestación multimodal SSE con perfiles dinámicos, memoria conversacional por sesión y caché con TTL."
+        title="Command Center · Pipelines, Presets & Exportación"
+        description="Orquestación multimodal SSE, constructor persistente de pipelines personalizados y exportación en Markdown/JSON."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
               Pipelines Disponibles
             </h2>
-            <Badge variant="outline">{PIPELINE_PRESETS.length} flujos</Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="outline">{allPresets.length} flujos</Badge>
+              <Button
+                type="button"
+                size="sm"
+                variant={builderOpen ? "secondary" : "default"}
+                className="h-7 text-xs"
+                onClick={() => {
+                  setBuilderOpen((v) => !v);
+                  setBuilderError("");
+                }}
+              >
+                {builderOpen ? "Cerrar constructor" : "+ Crear preset"}
+              </Button>
+            </div>
           </div>
 
+          {builderOpen && (
+            <Card className="border-foreground/40">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Nuevo Pipeline Personalizado</CardTitle>
+                <CardDescription className="text-xs">
+                  Encadena etapas y guárdalas en SQLite para reutilizarlas con un clic.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Nombre del preset</Label>
+                  <Input
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    placeholder="Ej. Investigación + Resumen + Ilustración"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Descripción breve</Label>
+                  <Input
+                    value={customDescription}
+                    onChange={(e) => setCustomDescription(e.target.value)}
+                    placeholder="Opcional"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Perfil LLM por defecto</Label>
+                  <select
+                    value={customProfile}
+                    onChange={(e) => setCustomProfile(e.target.value as RoutingProfile)}
+                    className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+                  >
+                    {ROUTING_PROFILE_OPTIONS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label} — {p.hint}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">Secuencia de etapas ({customSteps.length})</Label>
+                    <div className="flex flex-wrap gap-1">
+                      {BUILDER_STEP_TYPES.map((st) => (
+                        <Button
+                          key={st}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px]"
+                          disabled={customSteps.length >= 6}
+                          onClick={() => setCustomSteps((prev) => [...prev, st])}
+                        >
+                          + {st.toUpperCase()}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/30 p-2 min-h-[40px]">
+                    {customSteps.map((st, idx) => (
+                      <span key={`builder-${idx}`} className="inline-flex items-center gap-1">
+                        <Badge variant="default" className="text-[11px] gap-1">
+                          {STEP_LABELS[st] ?? st}
+                          <button
+                            type="button"
+                            className="ml-1 opacity-75 hover:opacity-100"
+                            onClick={() =>
+                              setCustomSteps((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title="Quitar etapa"
+                          >
+                            ×
+                          </button>
+                        </Badge>
+                        {idx < customSteps.length - 1 && (
+                          <span className="text-muted-foreground text-xs">→</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                {builderError && <p className="text-xs text-destructive">{builderError}</p>}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingCustom}
+                    onClick={saveCustomPreset}
+                  >
+                    {savingCustom ? "Guardando..." : "Guardar preset"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <div className="space-y-2.5">
-            {PIPELINE_PRESETS.map((preset) => {
+            {allPresets.map((preset) => {
               const isSelected = preset.id === activePreset.id;
               return (
-                <button
+                <div
                   key={preset.id}
-                  type="button"
                   onClick={() => {
                     setSelectedId(preset.id);
+                    if (preset.defaultProfile) setRoutingProfile(preset.defaultProfile);
                     setRunState(null);
                     setRunError("");
                   }}
-                  className={`w-full text-left rounded-lg border p-3.5 transition-all ${
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      setSelectedId(preset.id);
+                    }
+                  }}
+                  className={`w-full text-left rounded-lg border p-3.5 transition-all cursor-pointer ${
                     isSelected
                       ? "border-foreground bg-muted/60 shadow-sm"
                       : "border-border hover:border-foreground/40 bg-card"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-sm">{preset.title}</span>
-                    <code className="text-[11px] text-muted-foreground">{preset.id}</code>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium text-sm">{preset.title}</span>
+                      {preset.isCustom && (
+                        <Badge variant="outline" className="text-[10px]">
+                          Custom
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <code className="text-[11px] text-muted-foreground">{preset.id}</code>
+                      {preset.isCustom && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeCustomPreset(preset.id);
+                          }}
+                          className="text-xs text-muted-foreground hover:text-destructive px-1"
+                          title="Eliminar preset personalizado"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
                     {preset.description}
@@ -537,7 +864,7 @@ export default function CommandCenterPage() {
                       </span>
                     ))}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -591,10 +918,32 @@ export default function CommandCenterPage() {
                   )}
                 </div>
                 {useSessionMemory && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="secondary" className="text-[11px]">
-                      {sessionMessagesCount} msgs en contexto
+                      {sessionMessagesCount} msgs
                     </Badge>
+                    {sessionMessagesCount > 0 && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={() => exportSessionFile("md")}
+                        >
+                          Sesión .MD
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={() => exportSessionFile("json")}
+                        >
+                          Sesión .JSON
+                        </Button>
+                      </>
+                    )}
                     <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={resetSession}>
                       Nueva sesión
                     </Button>
@@ -743,7 +1092,29 @@ export default function CommandCenterPage() {
                       perfil: {runState.routingProfile}
                     </Badge>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {runState.status !== "running" && runState.results.length > 0 && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={exportCurrentRunMarkdown}
+                        >
+                          Exportar .MD
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={exportCurrentRunJson}
+                        >
+                          Exportar .JSON
+                        </Button>
+                      </>
+                    )}
                     <Badge
                       variant={
                         runState.status === "ok"
