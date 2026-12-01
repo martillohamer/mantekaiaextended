@@ -25,6 +25,8 @@ videoRouter.post('/v1/video/studio', async (req: Request, res: Response) => {
     res.setHeader('X-Video-Model', result.routedModel);
     res.setHeader('X-Video-Scenes', String(result.sceneCount));
     res.setHeader('X-Video-Duration-Sec', String(result.durationSec));
+    res.setHeader('X-Video-Aspect-Ratio', parsed.data.aspect_ratio);
+    res.setHeader('X-Video-Voice', parsed.data.voice);
     res.status(200).send(result.video);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error generando el vídeo en Video Studio';

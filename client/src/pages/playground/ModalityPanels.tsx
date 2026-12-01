@@ -886,6 +886,11 @@ export function MusicStudioPanel() {
 // Video Studio — POST /v1/video/studio (binary video/mp4 response)
 // ──────────────────────────────────────────────────────────────────────
 export function VideoStudioPanel() {
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9')
+  const [voice, setVoice] = useState<'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer'>('onyx')
+  const [speechRate, setSpeechRate] = useState(1.0)
+  const [musicVolume, setMusicVolume] = useState(0.22)
+
   const key = useApiKey()
   const [title, setTitle] = useState('Guerra de la Triple Alianza')
   const [script, setScript] = useState(
@@ -936,6 +941,10 @@ export function VideoStudioPanel() {
           title: title.trim() || undefined,
           script: script.trim(),
           tier,
+          aspect_ratio: aspectRatio,
+          voice,
+          speech_rate: speechRate,
+          music_volume: musicVolume,
           music_genre: musicGenre,
           music_prompt: musicPrompt.trim() || undefined,
           burn_subtitles: burnSubtitles,
@@ -1035,6 +1044,67 @@ export function VideoStudioPanel() {
             onChange={e => setMusicPrompt(e.target.value)}
             placeholder="Ej. Percusión grave solemne y cuerdas dramáticas..."
             className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Formato / Aspecto</label>
+          <select
+            value={aspectRatio}
+            onChange={e => setAspectRatio(e.target.value as '16:9' | '9:16' | '1:1')}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            <option value="16:9">16:9 (Horizontal)</option>
+            <option value="9:16">9:16 (Vertical · TikTok/Reels)</option>
+            <option value="1:1">1:1 (Cuadrado)</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Voz TTS</label>
+          <select
+            value={voice}
+            onChange={e => setVoice(e.target.value as 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer')}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            <option value="onyx">Onyx (grave / narración)</option>
+            <option value="nova">Nova (clara / dinámica)</option>
+            <option value="alloy">Alloy (neutra)</option>
+            <option value="echo">Echo (cálida)</option>
+            <option value="fable">Fable (editorial)</option>
+            <option value="shimmer">Shimmer (ágil)</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            Velocidad voz ({speechRate.toFixed(1)}x)
+          </label>
+          <input
+            type="range"
+            min={0.7}
+            max={1.4}
+            step={0.1}
+            value={speechRate}
+            onChange={e => setSpeechRate(Number(e.target.value))}
+            className="mt-2 w-full accent-primary"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            Volumen música ({Math.round(musicVolume * 100)}%)
+          </label>
+          <input
+            type="range"
+            min={0.05}
+            max={0.6}
+            step={0.01}
+            value={musicVolume}
+            onChange={e => setMusicVolume(Number(e.target.value))}
+            className="mt-2 w-full accent-primary"
           />
         </div>
       </div>

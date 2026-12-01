@@ -16,6 +16,10 @@ export const videoStudioSchema = z.object({
   tier: z.enum(['amateur', 'normal', 'profesional']).default('normal'),
   music_genre: z.string().trim().max(80).default('Banda sonora'),
   music_prompt: z.string().trim().max(1000).optional(),
+  aspect_ratio: z.enum(['16:9', '9:16', '1:1']).default('16:9'),
+  voice: z.enum(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']).default('onyx'),
+  speech_rate: z.number().min(0.7).max(1.4).default(1.0),
+  music_volume: z.number().min(0.05).max(0.6).default(0.22),
   burn_subtitles: z.boolean().default(true),
   enable_ducking: z.boolean().default(true),
   images: z.array(z.string()).max(12).optional(),
@@ -86,6 +90,35 @@ function escapeSubtitlesPath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
 }
 
+function resolveVideoDimensions(
+  aspectRatio: '16:9' | '9:16' | '1:1',
+  tier: 'amateur' | 'normal' | 'profesional'
+): { width: number; height: number; fontSize: number; marginV: number } {
+  const scale = tier === 'amateur' ? 0.75 : 1;
+  if (aspectRatio === '9:16') {
+    return {
+      width: Math.round(720 * scale),
+      height: Math.round(1280 * scale),
+      fontSize: Math.round(18 * scale),
+      marginV: Math.round(64 * scale),
+    };
+  }
+  if (aspectRatio === '1:1') {
+    return {
+      width: Math.round(1080 * scale),
+      height: Math.round(1080 * scale),
+      fontSize: Math.round(19 * scale),
+      marginV: Math.round(42 * scale),
+    };
+  }
+  return {
+    width: tier === 'amateur' ? 960 : 1280,
+    height: tier === 'amateur' ? 540 : 720,
+    fontSize: tier === 'amateur' ? 16 : 20,
+    marginV: tier === 'amateur' ? 22 : 28,
+  };
+}
+
 export async function runVideoStudio(input: VideoStudioInput): Promise<{
   video: Buffer;
   routedModel: string;
@@ -119,9 +152,9 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
 
     const voiceRes = await runAudioSpeech({
       input: scenes.join(' '),
-      voice: 'onyx',
+      voice: input.voice,
       response_format: 'mp3',
-      speed: 1.0,
+      speed: input.speech_rate,
     });
     const voicePath = path.join(tmpDir, 'voice.mp3');
     await fs.writeFile(voicePath, voiceRes.audio);
@@ -151,8 +184,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
     const sceneDur = totalDuration / scenes.length;
     const clipPaths: string[] = [];
     const fps = input.tier === 'profesional' ? 30 : 24;
-    const width = input.tier === 'amateur' ? 960 : 1280;
-    const height = input.tier === 'amateur' ? 540 : 720;
+    const { width, height, fontSize, marginV } = resolveVideoDimensions(input.aspect_ratio, input.tier);
 
     for (let i = 0; i < sceneImagePaths.length; i++) {
       const clipPath = path.join(tmpDir, `clip_${i + 1}.mp4`);
@@ -225,9 +257,10 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
     }
 
     const mixedAudioPath = path.join(tmpDir, 'mixed_audio.m4a');
+    const baseMusVol = input.music_volume.toFixed(3);
     if (input.enable_ducking) {
       const filterComplex = [
-        `[1:a]aresample=44100,volume=0.28,asplit=2[mus_main][mus_sc]`,
+        `[1:a]aresample=44100,volume=${baseMusVol},asplit=2[mus_main][mus_sc]`,
         `[0:a]aresample=44100,volume=1.15[voice]`,
         `[mus_main][voice]sidechaincompress=threshold=0.035:ratio=6:attack=25:release=260:makeup=1[ducked_mus]`,
         `[ducked_mus][voice]amix=inputs=2:duration=first:dropout_transition=2[outa]`,
@@ -251,7 +284,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       ]);
     } else {
       const filterComplex = [
-        `[1:a]aresample=44100,volume=0.22[mus]`,
+        `[1:a]aresample=44100,volume=${baseMusVol}[mus]`,
         `[0:a]aresample=44100,volume=1.1[voice]`,
         `[mus][voice]amix=inputs=2:duration=first:dropout_transition=2[outa]`,
       ].join(';');
@@ -281,7 +314,7 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       const escaped = escapeSubtitlesPath(srtPath);
       ffmpegArgs.push(
         '-vf',
-        `subtitles='${escaped}':force_style='FontName=Sans,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=3,Outline=2,Shadow=1,MarginV=28'`
+        `subtitles='${escaped}':force_style='FontName=Sans,FontSize=${fontSize},PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=3,Outline=2,Shadow=1,MarginV=${marginV}'`
       );
     }
 
