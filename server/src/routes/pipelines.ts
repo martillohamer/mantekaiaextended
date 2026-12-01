@@ -28,7 +28,12 @@ import {
   updatePipelineSchedule,
 } from "../lib/pipelineScheduler.js";
 
+import { pipelineHardeningMiddleware } from "../middleware/pipelineHardening.js";
+import { buildOpenApiSpec } from "../lib/openapiSpec.js";
+
 const router = Router();
+router.use("/v1", pipelineHardeningMiddleware);
+router.get("/v1/openapi.json", (req, res) => res.json(buildOpenApiSpec(`${req.protocol}://${req.get("host") || "localhost:3005"}`)));
 
 const predefinedPipelines = [
   {

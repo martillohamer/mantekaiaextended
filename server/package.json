@@ -28,7 +28,9 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.2",
     "@types/node": "^22.15.3",
+    "@types/supertest": "^7.2.1",
     "drizzle-kit": "^0.31.1",
+    "supertest": "^7.3.2",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.3"
