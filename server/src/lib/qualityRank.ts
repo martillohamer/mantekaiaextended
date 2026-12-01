@@ -33,6 +33,7 @@
  * when no alternative exists.
  */
 import type Database from 'better-sqlite3';
+import { realHealthMonitor } from '../services/realHealth.js';
 
 export interface ScoredModel {
   modelDbId: number;
@@ -317,7 +318,8 @@ export function applyQualityOrder(db: Database.Database): void {
     const uncertainty = tested ? 0 : UNTESTED_PENALTY;
     const verifiedBoost = VERIFIED_HEALTHY_PROMOTE.get(r.modelId) ?? 0;
     const brokenPlatform = r.platform === 'github' ? BROKEN_PLATFORM_PENALTY : 0;
-    r.score = qualityScore(r) + health + lat + uncertainty + verifiedBoost + brokenPlatform;
+    const liveHealingPenalty = realHealthMonitor.getPenalty(r.platform, r.modelId);
+    r.score = qualityScore(r) + health + lat + uncertainty + verifiedBoost + brokenPlatform + liveHealingPenalty;
   }
   // Stable tie-break: score, then intelligence, then speed, then id.
   enabledText.sort((a, b) =>

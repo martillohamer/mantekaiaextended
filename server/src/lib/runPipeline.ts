@@ -3,6 +3,7 @@ import { runChatCompletion } from './runChatCompletion.js';
 import { runImageGeneration } from './runImageGeneration.js';
 import { runAudioTranscription } from './runAudioTranscription.js';
 import { runAudioSpeech } from './runAudioSpeech.js';
+import { classifyError, recordExecutionTelemetry } from '../services/realHealth.js';
 
 const pipelineStepSchema = z.object({
   type: z.enum(['stt', 'tts', 'llm', 'image', 'embedding']),
@@ -27,6 +28,7 @@ export async function runPipeline(input: unknown) {
   const results: Array<Record<string, unknown>> = [];
 
   for (const step of steps) {
+    const stepStart = Date.now();
     try {
       let inputData;
       if (step.inputKey) {
@@ -104,6 +106,17 @@ export async function runPipeline(input: unknown) {
           throw new Error(`Unsupported step type: ${step.type}`);
       }
 
+      const outRec = asRecord(output);
+      const modelId = typeof outRec.routedModel === 'string' ? outRec.routedModel : 'unknown';
+      const platform = typeof outRec.routedPlatform === 'string' ? outRec.routedPlatform : 'unknown';
+      const latencyMs = typeof outRec.latencyMs === 'number' ? outRec.latencyMs : Date.now() - stepStart;
+      recordExecutionTelemetry({
+        platform,
+        modelId,
+        latencyMs,
+        success: true,
+        step: step.type,
+      });
       context[step.outputKey] = output;
       results.push({
         step: step.type,
@@ -113,11 +126,22 @@ export async function runPipeline(input: unknown) {
         output: output,
       });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const stepParams = asRecord(step.params);
+      recordExecutionTelemetry({
+        platform: typeof stepParams.platform === 'string' ? stepParams.platform : 'pipeline',
+        modelId: typeof stepParams.model === 'string' ? stepParams.model : step.type,
+        latencyMs: Date.now() - stepStart,
+        success: false,
+        errorCategory: classifyError(error),
+        errorMessage: message,
+        step: step.type,
+      });
       results.push({
         step: step.type,
-        error: error instanceof Error ? error.message : String(error),
+        error: message,
       });
-      throw error; // Propagar el error para manejo centralizado
+      throw error;
     }
   }
 
