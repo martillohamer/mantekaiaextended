@@ -235,9 +235,11 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
         i % 2 === 0
           ? `min(zoom+0.0008,1.14)`
           : `if(lte(zoom,1.0),1.14,max(1.0,zoom-0.0008))`;
+      const preW = height >= 1280 ? width : width * 2;
+      const preH = height >= 1280 ? height : height * 2;
       const vf = [
-        `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease`,
-        `pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=black`,
+        `scale=${preW}:${preH}:force_original_aspect_ratio=decrease`,
+        `pad=${preW}:${preH}:(ow-iw)/2:(oh-ih)/2:color=black`,
         `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`,
         `setsar=1`,
         `fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0.5, sceneDur - 0.4)}:d=0.4`,
