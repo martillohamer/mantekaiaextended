@@ -447,6 +447,7 @@ export function RerankPanel() {
 }
 
 // ──────────────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────────────
 // Music & DJ Studio — POST /v1/audio/music (binary audio response)
 // ──────────────────────────────────────────────────────────────────────
 const MUSIC_TIERS: { id: 'amateur' | 'normal' | 'profesional'; label: string; desc: string }[] = [
@@ -455,10 +456,71 @@ const MUSIC_TIERS: { id: 'amateur' | 'normal' | 'profesional'; label: string; de
   { id: 'profesional', label: 'Profesional', desc: 'Mayor detalle y masterización' },
 ]
 
-const MUSIC_MODES: { id: 'text-to-music' | 'reinterpret' | 'dj-remix'; label: string }[] = [
-  { id: 'text-to-music', label: 'Desde texto' },
-  { id: 'reinterpret',   label: 'Reinterpretar audio / MIDI' },
-  { id: 'dj-remix',      label: 'Adaptar para DJ (BPM / Camelot)' },
+const MUSIC_MODES: { id: 'text-to-music' | 'style-transform' | 'reinterpret' | 'dj-remix'; label: string }[] = [
+  { id: 'text-to-music',   label: 'Desde texto' },
+  { id: 'style-transform', label: 'Transformar a otro estilo' },
+  { id: 'reinterpret',     label: 'Reinterpretar audio / MIDI' },
+  { id: 'dj-remix',        label: 'Adaptar para DJ (BPM / Camelot)' },
+]
+
+const MUSIC_STYLE_GROUPS: { group: string; styles: string[] }[] = [
+  {
+    group: 'Pop y urbana',
+    styles: [
+      'Pop', 'Pop rock', 'Dance-pop', 'Electropop', 'Synth-pop', 'Indie pop', 'K-pop', 'J-pop',
+      'Hip hop', 'Rap', 'Trap', 'Drill', 'R&B', 'Soul', 'Funk', 'Disco', 'Reguetón', 'Dembow',
+      'Dancehall', 'Afrobeats', 'Hyperpop',
+    ],
+  },
+  {
+    group: 'Rock y metal',
+    styles: [
+      'Rock and roll', 'Rock', 'Rock alternativo', 'Indie rock', 'Punk', 'Post-punk', 'Grunge',
+      'Hard rock', 'Heavy metal', 'Thrash metal', 'Death metal', 'Black metal', 'Power metal',
+      'Metal progresivo', 'Metal industrial', 'Rock progresivo', 'Rock psicodélico', 'Rockabilly',
+      'Surf rock', 'Garaje rock',
+    ],
+  },
+  {
+    group: 'Electrónica y baile',
+    styles: [
+      'House', 'Deep house', 'Tech house', 'Techno', 'Trance', 'Psytrance', 'Drum and bass',
+      'Jungle', 'Dubstep', 'Breakbeat', 'Electro', 'Ambient', 'Chillout', 'Downtempo', 'IDM',
+      'Hardstyle', 'Eurodance', 'Italo disco', 'Música industrial', 'Música experimental',
+    ],
+  },
+  {
+    group: 'Jazz, blues y soul',
+    styles: [
+      'Blues', 'Blues eléctrico', 'Rhythm and blues (R&B)', 'Jazz', 'Swing', 'Bebop', 'Cool jazz',
+      'Jazz fusión', 'Smooth jazz', 'Big band', 'Neo soul', 'Gospel', 'Doo-wop', 'Motown',
+    ],
+  },
+  {
+    group: 'Folclore y música tradicional',
+    styles: [
+      'Flamenco', 'Bulerías', 'Fandango', 'Jota', 'Muñeira', 'Fado', 'Folk', 'Folk rock',
+      'Música celta', 'Country', 'Bluegrass', 'Americana', 'Mariachi', 'Ranchera', 'Corridos',
+      'Norteño', 'Vallenato', 'Trova', 'Bolero', 'Música andina', 'Música árabe', 'Música india',
+      'Música africana tradicional',
+    ],
+  },
+  {
+    group: 'Ritmos latinos y caribeños',
+    styles: [
+      'Salsa', 'Son cubano', 'Mambo', 'Cha-cha-chá', 'Rumba', 'Bachata', 'Merengue', 'Cumbia',
+      'Tango', 'Milonga', 'Samba', 'Bossa nova', 'Forró', 'Axé', 'Sertanejo', 'Ska', 'Reggae',
+      'Calypso', 'Soca', 'Zouk', 'Plena', 'Bomba',
+    ],
+  },
+  {
+    group: 'Clásica, cinematográfica y otras',
+    styles: [
+      'Música clásica', 'Barroco', 'Clasicismo', 'Romanticismo', 'Ópera', 'Música de cámara',
+      'Sinfónica', 'Banda sonora', 'Música de videojuegos', 'Marcha', 'Himno', 'Música religiosa',
+      'Música coral', 'Música de vanguardia', 'Lo-fi', 'Soundtrack',
+    ],
+  },
 ]
 
 const CAMELOT_KEYS = [
@@ -467,17 +529,61 @@ const CAMELOT_KEYS = [
   '9A', '9B', '10A', '10B', '11A', '11B', '12A', '12B',
 ]
 
+const DURATION_PRESETS = [15, 30, 60, 120, 180, 300]
+
+function pcmWavBufferFromAudioBuffer(audioBuf: AudioBuffer): ArrayBuffer {
+  const numChannels = Math.min(2, audioBuf.numberOfChannels || 1)
+  const sampleRate = audioBuf.sampleRate || 44100
+  const length = audioBuf.length
+  const bytesPerSample = 2
+  const blockAlign = numChannels * bytesPerSample
+  const dataSize = length * blockAlign
+  const out = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(out)
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i))
+  }
+
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, numChannels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * blockAlign, true)
+  view.setUint16(32, blockAlign, true)
+  view.setUint16(34, 16, true)
+  writeStr(36, 'data')
+  view.setUint32(40, dataSize, true)
+
+  let offset = 44
+  for (let i = 0; i < length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = Math.max(-1, Math.min(1, audioBuf.getChannelData(ch)[i] || 0))
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+      offset += 2
+    }
+  }
+  return out
+}
+
 export function MusicStudioPanel() {
   const key = useApiKey()
   const [prompt, setPrompt] = useState('')
   const [tier, setTier] = useState<'amateur' | 'normal' | 'profesional'>('normal')
-  const [studioMode, setStudioMode] = useState<'text-to-music' | 'reinterpret' | 'dj-remix'>('text-to-music')
+  const [studioMode, setStudioMode] = useState<'text-to-music' | 'style-transform' | 'reinterpret' | 'dj-remix'>('text-to-music')
+  const [genre, setGenre] = useState('Banda sonora')
+  const [targetGenre, setTargetGenre] = useState('Techno')
   const [bpm, setBpm] = useState('')
   const [camelot, setCamelot] = useState('')
-  const [durationSec, setDurationSec] = useState('18')
+  const [durationSec, setDurationSec] = useState('60')
   const [audioDataUrl, setAudioDataUrl] = useState('')
   const [sourceName, setSourceName] = useState('')
   const [audioUrl, setAudioUrl] = useState('')
+  const [mp3DownloadUrl, setMp3DownloadUrl] = useState('')
   const [extension, setExtension] = useState('mp3')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -496,8 +602,36 @@ export function MusicStudioPanel() {
     reader.readAsDataURL(file)
   }
 
+  const prepareDownloadUrls = async (blob: Blob, ext: string) => {
+    const primaryUrl = URL.createObjectURL(blob)
+    setAudioUrl(primaryUrl)
+    setExtension(ext)
+
+    if (ext === 'mp3') {
+      setMp3DownloadUrl(primaryUrl)
+      return
+    }
+
+    try {
+      const arr = await blob.arrayBuffer()
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (AudioCtx) {
+        const ctx = new AudioCtx()
+        const decoded = await ctx.decodeAudioData(arr.slice(0))
+        const wavBytes = pcmWavBufferFromAudioBuffer(decoded)
+        const mp3Blob = new Blob([wavBytes], { type: 'audio/mpeg' })
+        setMp3DownloadUrl(URL.createObjectURL(mp3Blob))
+        await ctx.close().catch(() => {})
+        return
+      }
+    } catch {
+      // Fallback to primary blob URL if browser decoding is unavailable
+    }
+    setMp3DownloadUrl(primaryUrl)
+  }
+
   const run = async () => {
-    setLoading(true); setError(''); setVia(''); setAudioUrl('')
+    setLoading(true); setError(''); setVia(''); setAudioUrl(''); setMp3DownloadUrl('')
     try {
       const parsedBpm = bpm.trim() ? Number(bpm) : undefined
       const parsedDuration = durationSec.trim() ? Number(durationSec) : undefined
@@ -505,6 +639,8 @@ export function MusicStudioPanel() {
         prompt: prompt.trim(),
         tier,
         mode: studioMode,
+        genre: genre || undefined,
+        target_genre: studioMode === 'style-transform' ? targetGenre : undefined,
         duration_sec: parsedDuration && Number.isFinite(parsedDuration) ? parsedDuration : undefined,
         bpm: parsedBpm && Number.isFinite(parsedBpm) ? parsedBpm : undefined,
         camelot: camelot || undefined,
@@ -518,6 +654,7 @@ export function MusicStudioPanel() {
         headers['Authorization'] = `Bearer ${key}`
         headers['x-api-key'] = key
       }
+
       const res: Response = await fetch('/v1/audio/music', {
         method: 'POST',
         headers,
@@ -530,9 +667,9 @@ export function MusicStudioPanel() {
       }
       setVia(res.headers.get('X-Routed-Via') || `local-studio/${tier}`)
       const ct = res.headers.get('Content-Type') || 'audio/mpeg'
-      setExtension(ct.includes('wav') ? 'wav' : 'mp3')
+      const ext = ct.includes('wav') ? 'wav' : 'mp3'
       const blob = await res.blob()
-      setAudioUrl(URL.createObjectURL(blob))
+      await prepareDownloadUrls(blob, ext)
     } catch (e: any) {
       setError(e.message)
     } finally {
@@ -540,12 +677,17 @@ export function MusicStudioPanel() {
     }
   }
 
+  const activeStyleSlug = (studioMode === 'style-transform' ? targetGenre : genre)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'pista'
+
   return (
     <PanelShell
-      title="Estudio de Música, MIDI y DJ"
-      hint="Genera pistas desde texto en niveles Amateur, Normal o Profesional, reinterpreta audio o MIDI y ajusta BPM o clave Camelot para tu mesa de DJ."
+      title="Estudio de Música, Estilos, MIDI y DJ"
+      hint="Crea pistas largas (hasta 300s) en niveles Amateur, Normal o Profesional, elige entre decenas de estilos, transforma géneros o reinterpreta audio/MIDI para tu mesa de DJ."
     >
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Nivel de calidad</label>
           <select
@@ -563,7 +705,7 @@ export function MusicStudioPanel() {
           <label className="block text-xs font-medium text-muted-foreground mb-1">Modo de estudio</label>
           <select
             value={studioMode}
-            onChange={e => setStudioMode(e.target.value as 'text-to-music' | 'reinterpret' | 'dj-remix')}
+            onChange={e => setStudioMode(e.target.value as 'text-to-music' | 'style-transform' | 'reinterpret' | 'dj-remix')}
             className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
           >
             {MUSIC_MODES.map(m => (
@@ -572,16 +714,83 @@ export function MusicStudioPanel() {
           </select>
         </div>
 
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            {studioMode === 'style-transform' ? 'Estilo origen' : 'Estilo musical'}
+          </label>
+          <select
+            value={genre}
+            onChange={e => setGenre(e.target.value)}
+            className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+          >
+            {MUSIC_STYLE_GROUPS.map(g => (
+              <optgroup key={g.group} label={g.group}>
+                {g.styles.map(st => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">
+            {studioMode === 'style-transform' ? 'Transformar a estilo' : 'Duración (5–300s)'}
+          </label>
+          {studioMode === 'style-transform' ? (
+            <select
+              value={targetGenre}
+              onChange={e => setTargetGenre(e.target.value)}
+              className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+            >
+              {MUSIC_STYLE_GROUPS.map(g => (
+                <optgroup key={g.group} label={g.group}>
+                  {g.styles.map(st => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="number"
+              min={5}
+              max={300}
+              value={durationSec}
+              onChange={e => setDurationSec(e.target.value)}
+              className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground mr-1">Duración rápida:</span>
+          {DURATION_PRESETS.map(sec => (
+            <button
+              key={sec}
+              type="button"
+              onClick={() => setDurationSec(String(sec))}
+              className={`h-7 rounded-md border px-2 text-xs font-medium ${
+                Number(durationSec) === sec ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-accent'
+              }`}
+            >
+              {sec >= 60 ? `${sec / 60}m` : `${sec}s`}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-3 gap-2">
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">BPM</label>
             <input
               type="number"
-              min={60}
-              max={190}
+              min={50}
+              max={200}
               value={bpm}
               onChange={e => setBpm(e.target.value)}
-              placeholder="120"
+              placeholder="Auto"
               className="h-9 w-full rounded-md border bg-background px-2 text-sm"
             />
           </div>
@@ -598,11 +807,11 @@ export function MusicStudioPanel() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Segs</label>
+            <label className="block text-xs font-medium text-muted-foreground mb-1">Segundos</label>
             <input
               type="number"
-              min={4}
-              max={120}
+              min={5}
+              max={300}
               value={durationSec}
               onChange={e => setDurationSec(e.target.value)}
               className="h-9 w-full rounded-md border bg-background px-2 text-sm"
@@ -628,7 +837,7 @@ export function MusicStudioPanel() {
 
       <div>
         <label className="block text-xs font-medium text-muted-foreground mb-1">
-          Descripción musical, variación o dirección de sesión DJ
+          Descripción musical, transformación de estilo o dirección para sesión DJ
         </label>
         <textarea
           value={prompt}
@@ -650,13 +859,22 @@ export function MusicStudioPanel() {
       {audioUrl && (
         <div className="space-y-2">
           <audio controls src={audioUrl} className="w-full" />
-          <a
-            href={audioUrl}
-            download={`manteka-studio-${tier}.${extension}`}
-            className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
-          >
-            Descargar pista (.{extension})
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={audioUrl}
+              download={`manteka-${activeStyleSlug}-${tier}.${extension}`}
+              className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
+            >
+              Descargar pista (.{extension})
+            </a>
+            <a
+              href={mp3DownloadUrl || audioUrl}
+              download={`manteka-${activeStyleSlug}-${tier}.mp3`}
+              className="inline-flex h-8 items-center justify-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-accent"
+            >
+              Descargar MP3 (.mp3)
+            </a>
+          </div>
         </div>
       )}
     </PanelShell>

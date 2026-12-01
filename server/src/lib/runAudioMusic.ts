@@ -4,17 +4,22 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { MUSIC_GENRES } from './musicGenres.js';
+
+export { MUSIC_GENRES };
 
 const execFileAsync = promisify(execFile);
 
 export const audioMusicSchema = z.object({
   prompt: z.string().trim().min(1).max(2000),
   tier: z.enum(['amateur', 'normal', 'profesional']).default('normal'),
-  mode: z.enum(['text-to-music', 'reinterpret', 'dj-remix']).default('text-to-music'),
-  duration_sec: z.number().min(4).max(120).optional(),
-  bpm: z.number().min(60).max(190).optional(),
+  mode: z.enum(['text-to-music', 'reinterpret', 'dj-remix', 'style-transform']).default('text-to-music'),
+  genre: z.string().trim().max(80).optional(),
+  target_genre: z.string().trim().max(80).optional(),
+  duration_sec: z.number().min(5).max(300).optional(),
+  bpm: z.number().min(50).max(200).optional(),
   camelot: z.string().trim().max(12).optional(),
-  audio: z.string().optional(), // data:audio/...;base64,... or data:audio/midi;base64,... or base64
+  audio: z.string().optional(),
   variation_strength: z.number().min(0.1).max(1).default(0.65),
 });
 
@@ -45,14 +50,30 @@ const CAMELOT_ROOT_HZ: Record<string, number> = {
   '12A': 440.00, '12B': 246.94,
 };
 
-function defaultDurationForTier(tier: AudioMusicInput['tier']): number {
-  if (tier === 'amateur') return 10;
-  if (tier === 'profesional') return 25;
-  return 18;
+function genreBpmDefault(genre?: string): number | undefined {
+  if (!genre) return undefined;
+  const g = genre.toLowerCase();
+  if (g.includes('drum and bass') || g.includes('jungle')) return 172;
+  if (g.includes('psytrance') || g.includes('hardstyle')) return 145;
+  if (g.includes('trance') || g.includes('eurodance')) return 138;
+  if (g.includes('techno') || g.includes('tech house') || g.includes('house') || g.includes('disco') || g.includes('italo')) return 126;
+  if (g.includes('deep house') || g.includes('afrobeats') || g.includes('reguetón') || g.includes('dembow') || g.includes('dancehall')) return 102;
+  if (g.includes('hip hop') || g.includes('rap') || g.includes('trap') || g.includes('drill') || g.includes('lo-fi')) return 88;
+  if (g.includes('bolero') || g.includes('bachata') || g.includes('ambient') || g.includes('chillout')) return 76;
+  if (g.includes('marcha') || g.includes('himno') || g.includes('banda sonora') || g.includes('sinfónica')) return 104;
+  return undefined;
 }
 
-function defaultBpmForPrompt(prompt: string, explicitBpm?: number): number {
+function defaultDurationForTier(tier: AudioMusicInput['tier']): number {
+  if (tier === 'amateur') return 20;
+  if (tier === 'profesional') return 60;
+  return 35;
+}
+
+function defaultBpmForPrompt(prompt: string, explicitBpm?: number, genre?: string): number {
   if (explicitBpm) return explicitBpm;
+  const byGenre = genreBpmDefault(genre);
+  if (byGenre) return byGenre;
   const p = prompt.toLowerCase();
   if (p.includes('techno') || p.includes('house') || p.includes('dj') || p.includes('club')) return 126;
   if (p.includes('trap') || p.includes('hip hop') || p.includes('boom bap')) return 92;
@@ -73,12 +94,29 @@ function decodeInputBuffer(raw?: string): { buffer: Buffer; isMidi: boolean } | 
   return { buffer: Buffer.from(base64, 'base64'), isMidi };
 }
 
+function buildEffectivePrompt(input: AudioMusicInput): string {
+  const activeStyle = input.target_genre || input.genre;
+  const parts: string[] = [];
+  if (input.mode === 'style-transform' && input.genre && input.target_genre) {
+    parts.push(`Transformar estilo de ${input.genre} a ${input.target_genre}`);
+  } else if (activeStyle) {
+    parts.push(`Estilo ${activeStyle}`);
+  }
+  parts.push(input.prompt);
+  if (input.bpm) parts.push(`${input.bpm} BPM`);
+  if (input.camelot) parts.push(`clave Camelot ${input.camelot}`);
+  return parts.join(' — ');
+}
+
 async function synthesizeLocalStudioTrack(input: AudioMusicInput): Promise<AudioMusicResult> {
+  const activeGenre = input.target_genre || input.genre || '';
   const duration = input.duration_sec ?? defaultDurationForTier(input.tier);
-  const bpm = defaultBpmForPrompt(input.prompt, input.bpm);
+  const bpm = defaultBpmForPrompt(input.prompt, input.bpm, activeGenre);
+  const effectivePrompt = buildEffectivePrompt(input);
+
   const rootHz =
     (input.camelot && CAMELOT_ROOT_HZ[input.camelot.toUpperCase()]) ||
-    110 + ((Buffer.from(input.prompt).reduce((a, b) => a + b, 0) % 9) * 11);
+    110 + ((Buffer.from(effectivePrompt).reduce((a, b) => a + b, 0) % 9) * 11);
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'manteka-music-'));
   const rawWav = path.join(tmpDir, 'raw.wav');
@@ -117,22 +155,31 @@ if notes:
     }
   }
 
-  const beatSec = Math.max(0.25, 60 / bpm);
+  const beatSec = Math.max(0.22, 60 / bpm);
   const fifthHz = (rootHz * 1.498).toFixed(2);
   const octaveHz = (rootHz * 2).toFixed(2);
+  const lowpassHz =
+    activeGenre.toLowerCase().includes('lo-fi') || activeGenre.toLowerCase().includes('ambient')
+      ? 2100
+      : input.tier === 'profesional'
+      ? 4800
+      : input.tier === 'normal'
+      ? 3400
+      : 2400;
 
-  // Build multi-layer harmonic pad + pulse + sub bass with ffmpeg lavfi
   const filterGraph = [
-    `anoisesrc=d=${duration}:c=pink:a=0.035[noise]`,
+    `anoisesrc=d=${duration}:c=pink:a=0.03[noise]`,
     `sine=f=${rootHz.toFixed(2)}:d=${duration}[sub]`,
     `sine=f=${fifthHz}:d=${duration}[fifth]`,
     `sine=f=${octaveHz}:d=${duration}[oct]`,
     `[sub][fifth][oct][noise]amix=inputs=4:weights=0.45 0.25 0.20 0.10:normalize=0`,
     `tremolo=f=${(1 / beatSec).toFixed(2)}:d=0.45`,
-    `lowpass=f=${input.tier === 'profesional' ? 4200 : input.tier === 'normal' ? 3000 : 2000}`,
-    `afade=t=in:st=0:d=0.6,afade=t=out:st=${Math.max(0.5, duration - 1.2)}:d=1.2`,
+    `lowpass=f=${lowpassHz}`,
+    `afade=t=in:st=0:d=1.0,afade=t=out:st=${Math.max(0.5, duration - 2.0)}:d=2.0`,
     input.tier === 'profesional' ? `dynaudnorm=f=150:g=7` : `volume=0.85`,
   ].join(',');
+
+  const labelStyle = activeGenre ? ` [${activeGenre}]` : '';
 
   try {
     await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', filterGraph, rawWav]);
@@ -144,12 +191,11 @@ if notes:
       mimeType: 'audio/mpeg',
       extension: 'mp3',
       routedPlatform: 'local-studio',
-      routedModel: `ffmpeg-synth-${input.tier}${midiHint}`,
+      routedModel: `ffmpeg-synth-${input.tier}${labelStyle}${midiHint}`,
       tier: input.tier,
       mode: input.mode,
     };
   } catch {
-    // Minimal PCM WAV fallback if ffmpeg binary is not installed yet
     const sampleRate = 22050;
     const numSamples = Math.max(1, Math.floor(sampleRate * duration));
     const dataSize = numSamples * 2;
@@ -170,12 +216,13 @@ if notes:
 
     for (let i = 0; i < numSamples; i++) {
       const t = i / sampleRate;
-      const env = Math.min(1, t / 0.4) * Math.min(1, Math.max(0, (duration - t) / 0.8));
-      const pulse = 0.6 + 0.4 * Math.sin(2 * Math.PI * (bpm / 60) * t);
+      const env = Math.min(1, t / 0.8) * Math.min(1, Math.max(0, (duration - t) / 1.5));
+      const sectionMod = 0.75 + 0.25 * Math.sin((2 * Math.PI * t) / Math.max(8, duration / 3));
+      const pulse = 0.65 + 0.35 * Math.sin(2 * Math.PI * (bpm / 60) * t);
       const val =
         0.35 * Math.sin(2 * Math.PI * rootHz * t) +
         0.18 * Math.sin(2 * Math.PI * Number(fifthHz) * t);
-      const sample = Math.max(-1, Math.min(1, val * pulse * env));
+      const sample = Math.max(-1, Math.min(1, val * pulse * sectionMod * env));
       wavBuf.writeInt16LE(Math.round(sample * 22000), 44 + i * 2);
     }
 
@@ -184,7 +231,7 @@ if notes:
       mimeType: 'audio/wav',
       extension: 'wav',
       routedPlatform: 'local-studio',
-      routedModel: `pcm-fallback-${input.tier}${midiHint}`,
+      routedModel: `pcm-fallback-${input.tier}${labelStyle}${midiHint}`,
       tier: input.tier,
       mode: input.mode,
     };
@@ -195,19 +242,23 @@ if notes:
 
 export async function runAudioMusic(input: AudioMusicInput): Promise<AudioMusicResult> {
   const musicgenUrl = (process.env.MUSICGEN_URL || 'http://manteka-musicgen:8090/generate').trim();
+  const activeGenre = input.target_genre || input.genre || '';
   const duration = input.duration_sec ?? defaultDurationForTier(input.tier);
-  const bpm = defaultBpmForPrompt(input.prompt, input.bpm);
+  const bpm = defaultBpmForPrompt(input.prompt, input.bpm, activeGenre);
+  const effectivePrompt = buildEffectivePrompt(input);
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
+    const timeout = setTimeout(() => controller.abort(), 180_000);
     const resp = await fetch(musicgenUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: input.prompt,
+        prompt: effectivePrompt,
         tier: input.tier,
         mode: input.mode,
+        genre: input.genre,
+        target_genre: input.target_genre,
         duration_sec: duration,
         bpm,
         camelot: input.camelot,
