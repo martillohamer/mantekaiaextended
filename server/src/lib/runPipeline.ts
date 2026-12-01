@@ -1,13 +1,14 @@
-import { z } from 'zod';
-import { runChatCompletion } from './runChatCompletion.js';
-import { runImageGeneration } from './runImageGeneration.js';
-import { runAudioTranscription } from './runAudioTranscription.js';
-import { runAudioSpeech } from './runAudioSpeech.js';
-import { runWebSearch } from './runWebSearch.js';
-import { classifyError, recordExecutionTelemetry, type ErrorCategory } from '../services/realHealth.js';
+import { z } from "zod";
+import { runChatCompletion } from "./runChatCompletion.js";
+import { runImageGeneration } from "./runImageGeneration.js";
+import { runAudioTranscription } from "./runAudioTranscription.js";
+import { runAudioSpeech } from "./runAudioSpeech.js";
+import { runWebSearch } from "./runWebSearch.js";
+import { classifyError, recordExecutionTelemetry, type ErrorCategory } from "../services/realHealth.js";
+import { normalizeRoutingProfile, type RoutingProfile } from "./routingProfiles.js";
 
 const pipelineStepSchema = z.object({
-  type: z.enum(['stt', 'tts', 'llm', 'image', 'embedding', 'search']),
+  type: z.enum(["stt", "tts", "llm", "image", "embedding", "search"]),
   inputKey: z.string().optional(),
   outputKey: z.string(),
   params: z.record(z.any()).optional(),
@@ -18,11 +19,13 @@ const pipelineSchema = z.object({
   steps: z.array(pipelineStepSchema).min(1),
   input: z.record(z.any()).optional(),
   continueOnError: z.boolean().optional(),
+  routingProfile: z.enum(["auto", "fast", "reasoning", "cheap"]).optional(),
 });
 
 export interface PipelineStepResult {
   step: string;
-  status: 'ok' | 'error';
+  outputKey?: string;
+  status: "ok" | "error";
   model?: string;
   provider?: string;
   latencyMs: number;
@@ -33,9 +36,21 @@ export interface PipelineStepResult {
 
 export interface PipelineRunResult {
   pipelineId?: string;
-  status: 'ok' | 'partial_error';
+  routingProfile: RoutingProfile;
+  status: "ok" | "partial_error";
   results: PipelineStepResult[];
   finalOutput: Record<string, unknown>;
+}
+
+export type PipelineStreamEvent =
+  | { type: "pipeline_start"; pipelineId?: string; routingProfile: RoutingProfile; totalSteps: number; timestamp: number }
+  | { type: "step_start"; stepIndex: number; step: string; outputKey: string; routingProfile: RoutingProfile; timestamp: number }
+  | { type: "step_complete"; stepIndex: number; result: PipelineStepResult; timestamp: number }
+  | { type: "step_error"; stepIndex: number; result: PipelineStepResult; timestamp: number }
+  | { type: "pipeline_complete"; result: PipelineRunResult; timestamp: number };
+
+export interface RunPipelineOptions {
+  onEvent?: (event: PipelineStreamEvent) => void;
 }
 
 function asRecord(v: unknown): Record<string, unknown> {
@@ -54,7 +69,6 @@ function extractTextFromValue(value: unknown): string {
   if (typeof rec.prompt === "string") return rec.prompt;
   if (typeof rec.query === "string") return rec.query;
 
-  // Salida estándar de runChatCompletion (OpenAI ChatCompletionResponse)
   if (Array.isArray(rec.choices) && rec.choices.length > 0) {
     const firstChoice = asRecord(rec.choices[0]);
     const message = asRecord(firstChoice.message);
@@ -92,78 +106,112 @@ function extractFailureTarget(
   return { platform, modelId };
 }
 
-export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult> {
+export async function runPipeline(rawInput: unknown, options?: RunPipelineOptions): Promise<PipelineRunResult> {
   const parsed = pipelineSchema.parse(rawInput);
   const { pipelineId, steps, input, continueOnError = false } = parsed;
+  const pipelineProfile = normalizeRoutingProfile(parsed.routingProfile);
   const context: Record<string, unknown> = { ...(input ?? {}) };
   const results: PipelineStepResult[] = [];
   let hasErrors = false;
 
-  for (const step of steps) {
+  options?.onEvent?.({
+    type: "pipeline_start",
+    pipelineId,
+    routingProfile: pipelineProfile,
+    totalSteps: steps.length,
+    timestamp: Date.now(),
+  });
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
     const stepStart = Date.now();
+    const stepParams = asRecord(step.params);
+    const stepProfile = stepParams.routingProfile
+      ? normalizeRoutingProfile(stepParams.routingProfile)
+      : pipelineProfile;
+
+    options?.onEvent?.({
+      type: "step_start",
+      stepIndex: i,
+      step: step.type,
+      outputKey: step.outputKey,
+      routingProfile: stepProfile,
+      timestamp: stepStart,
+    });
+
     try {
-      // Si el paso define inputKey, lee esa clave; si no, hace fallback al contexto inicial (input)
       const inputData = step.inputKey ? context[step.inputKey] : context;
 
       let output: unknown;
       switch (step.type) {
-        case 'llm': {
-          const p = asRecord(step.params);
+        case "llm": {
           const rec = asRecord(inputData);
           const rawMessages = Array.isArray(rec.messages)
             ? rec.messages
-            : Array.isArray(p.messages)
-              ? p.messages
+            : Array.isArray(stepParams.messages)
+              ? stepParams.messages
               : [];
           const fallbackText =
             extractTextFromValue(inputData) ||
-            (typeof p.prompt === "string" ? p.prompt : typeof p.text === "string" ? p.text : "");
+            (typeof stepParams.prompt === "string"
+              ? stepParams.prompt
+              : typeof stepParams.text === "string"
+                ? stepParams.text
+                : "");
           const messages =
             rawMessages.length > 0
               ? (rawMessages as Parameters<typeof runChatCompletion>[0]["messages"])
               : ([{ role: "user", content: fallbackText || "Hola" }] as Parameters<typeof runChatCompletion>[0]["messages"]);
-          output = await runChatCompletion({ ...(p as Record<string, unknown>), messages });
+          output = await runChatCompletion({
+            ...(stepParams as Record<string, unknown>),
+            routingProfile: stepProfile,
+            messages,
+          });
           break;
         }
-        case 'image': {
-          const p = asRecord(step.params);
+        case "image": {
           const rawPrompt =
             extractTextFromValue(inputData) ||
-            (typeof p.prompt === "string" ? p.prompt : "");
-          output = await runImageGeneration({ ...(p as Record<string, unknown>), prompt: rawPrompt });
+            (typeof stepParams.prompt === "string" ? stepParams.prompt : "");
+          output = await runImageGeneration({ ...(stepParams as Record<string, unknown>), prompt: rawPrompt });
           break;
         }
-        case 'stt': {
-          const p = asRecord(step.params);
+        case "stt": {
           const rec = asRecord(inputData);
           const rawAudio =
             typeof rec.audio === "string"
               ? rec.audio
               : typeof inputData === "string"
                 ? inputData
-                : typeof p.audio === "string"
-                  ? p.audio
+                : typeof stepParams.audio === "string"
+                  ? stepParams.audio
                   : "";
-          output = await runAudioTranscription({ ...(p as Record<string, unknown>), audio: rawAudio });
+          output = await runAudioTranscription({ ...(stepParams as Record<string, unknown>), audio: rawAudio });
           break;
         }
-        case 'tts': {
-          const p = asRecord(step.params);
+        case "tts": {
           const rawText =
             extractTextFromValue(inputData) ||
-            (typeof p.input === "string" ? p.input : typeof p.text === "string" ? p.text : "");
-          output = await runAudioSpeech({ ...(p as Record<string, unknown>), input: rawText });
+            (typeof stepParams.input === "string"
+              ? stepParams.input
+              : typeof stepParams.text === "string"
+                ? stepParams.text
+                : "");
+          output = await runAudioSpeech({ ...(stepParams as Record<string, unknown>), input: rawText });
           break;
         }
-        case 'search': {
-          const p = asRecord(step.params);
+        case "search": {
           const rec = asRecord(inputData);
           const rawQuery =
             typeof rec.query === "string"
               ? rec.query
               : extractTextFromValue(inputData) ||
-                (typeof p.query === "string" ? p.query : typeof p.text === "string" ? p.text : "");
-          output = await runWebSearch({ ...(p as Record<string, unknown>), query: rawQuery });
+                (typeof stepParams.query === "string"
+                  ? stepParams.query
+                  : typeof stepParams.text === "string"
+                    ? stepParams.text
+                    : "");
+          output = await runWebSearch({ ...(stepParams as Record<string, unknown>), query: rawQuery });
           break;
         }
         default:
@@ -171,9 +219,9 @@ export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult>
       }
 
       const outRec = asRecord(output);
-      const modelId = typeof outRec.routedModel === 'string' ? outRec.routedModel : 'unknown';
-      const platform = typeof outRec.routedPlatform === 'string' ? outRec.routedPlatform : 'unknown';
-      const latencyMs = typeof outRec.latencyMs === 'number' ? outRec.latencyMs : Date.now() - stepStart;
+      const modelId = typeof outRec.routedModel === "string" ? outRec.routedModel : "unknown";
+      const platform = typeof outRec.routedPlatform === "string" ? outRec.routedPlatform : "unknown";
+      const latencyMs = typeof outRec.latencyMs === "number" ? outRec.latencyMs : Date.now() - stepStart;
 
       recordExecutionTelemetry({
         platform,
@@ -183,20 +231,29 @@ export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult>
         step: step.type,
       });
 
-      context[step.outputKey] = output;
-      results.push({
+      const stepResult: PipelineStepResult = {
         step: step.type,
-        status: 'ok',
+        outputKey: step.outputKey,
+        status: "ok",
         model: modelId,
         provider: platform,
         latencyMs,
         output,
+      };
+
+      context[step.outputKey] = output;
+      results.push(stepResult);
+
+      options?.onEvent?.({
+        type: "step_complete",
+        stepIndex: i,
+        result: stepResult,
+        timestamp: Date.now(),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const latencyMs = Date.now() - stepStart;
       const errorCategory = classifyError(error);
-      const stepParams = asRecord(step.params);
       const target = extractFailureTarget(error, stepParams, step.type);
 
       recordExecutionTelemetry({
@@ -209,14 +266,24 @@ export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult>
         step: step.type,
       });
 
-      hasErrors = true;
-      context[step.outputKey] = null;
-      results.push({
+      const stepResult: PipelineStepResult = {
         step: step.type,
-        status: 'error',
+        outputKey: step.outputKey,
+        status: "error",
         latencyMs,
         error: message,
         errorCategory,
+      };
+
+      hasErrors = true;
+      context[step.outputKey] = null;
+      results.push(stepResult);
+
+      options?.onEvent?.({
+        type: "step_error",
+        stepIndex: i,
+        result: stepResult,
+        timestamp: Date.now(),
       });
 
       if (!continueOnError) {
@@ -229,10 +296,19 @@ export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult>
     }
   }
 
-  return {
+  const finalResult: PipelineRunResult = {
     pipelineId,
-    status: hasErrors ? 'partial_error' : 'ok',
+    routingProfile: pipelineProfile,
+    status: hasErrors ? "partial_error" : "ok",
     results,
     finalOutput: context,
   };
+
+  options?.onEvent?.({
+    type: "pipeline_complete",
+    result: finalResult,
+    timestamp: Date.now(),
+  });
+
+  return finalResult;
 }

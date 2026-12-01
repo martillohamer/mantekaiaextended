@@ -1,79 +1,139 @@
-import { Router } from 'express';
-import { runPipeline } from '../lib/runPipeline.js';
+import { Router, type Request } from "express";
+import { runPipeline } from "../lib/runPipeline.js";
+import { normalizeRoutingProfile, ROUTING_PROFILES } from "../lib/routingProfiles.js";
 
 const router = Router();
 
 const predefinedPipelines = [
   {
-    id: 'voice-to-reply',
+    id: "voice-to-reply",
     steps: [
-      { type: 'stt', outputKey: 'transcription' },
-      { type: 'llm', inputKey: 'transcription', outputKey: 'response' },
-      { type: 'tts', inputKey: 'response', outputKey: 'audio' },
+      { type: "stt", outputKey: "transcription" },
+      { type: "llm", inputKey: "transcription", outputKey: "response" },
+      { type: "tts", inputKey: "response", outputKey: "audio" },
     ],
   },
   {
-    id: 'prompt-to-visual-brief',
+    id: "prompt-to-visual-brief",
     steps: [
-      { type: 'llm', outputKey: 'prompt' },
-      { type: 'image', inputKey: 'prompt', outputKey: 'image' },
+      { type: "llm", outputKey: "prompt" },
+      { type: "image", inputKey: "prompt", outputKey: "image" },
     ],
   },
   {
-    id: 'voice-brief',
+    id: "voice-brief",
     steps: [
-      { type: 'stt', outputKey: 'transcription' },
-      { type: 'llm', inputKey: 'transcription', outputKey: 'script' },
-      { type: 'tts', inputKey: 'script', outputKey: 'audio' },
-      { type: 'image', inputKey: 'script', outputKey: 'image' },
+      { type: "stt", outputKey: "transcription" },
+      { type: "llm", inputKey: "transcription", outputKey: "script" },
+      { type: "tts", inputKey: "script", outputKey: "audio" },
+      { type: "image", inputKey: "script", outputKey: "image" },
     ],
   },
   {
-    id: 'search-and-synthesize',
+    id: "search-and-synthesize",
     steps: [
-      { type: 'search', outputKey: 'searchResults' },
-      { type: 'llm', inputKey: 'searchResults', outputKey: 'answer' },
+      { type: "search", outputKey: "searchResults" },
+      { type: "llm", inputKey: "searchResults", outputKey: "answer" },
     ],
   },
   {
-    id: 'search-voice-brief',
+    id: "search-voice-brief",
     steps: [
-      { type: 'search', outputKey: 'searchResults' },
-      { type: 'llm', inputKey: 'searchResults', outputKey: 'script' },
-      { type: 'tts', inputKey: 'script', outputKey: 'audio' },
+      { type: "search", outputKey: "searchResults" },
+      { type: "llm", inputKey: "searchResults", outputKey: "script" },
+      { type: "tts", inputKey: "script", outputKey: "audio" },
     ],
   },
 ];
 
-router.get('/v1/pipelines', (_req, res) => {
-  res.json({ pipelines: predefinedPipelines.map(p => p.id) });
+function resolveStepsAndProfile(req: Request) {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const pipelineId = typeof body.pipelineId === "string" ? body.pipelineId : undefined;
+  const headerProfile = req.headers["x-routing-profile"];
+  const routingProfile = normalizeRoutingProfile(body.routingProfile ?? headerProfile);
+
+  let steps;
+  if (pipelineId) {
+    const pipeline = predefinedPipelines.find((p) => p.id === pipelineId);
+    if (!pipeline) {
+      return { error: "Pipeline not found" as const };
+    }
+    steps = pipeline.steps;
+  } else {
+    steps = body.steps;
+  }
+
+  return {
+    pipelineId,
+    steps,
+    input: body.input,
+    continueOnError: body.continueOnError,
+    routingProfile,
+  };
+}
+
+router.get("/v1/pipelines", (_req, res) => {
+  res.json({
+    pipelines: predefinedPipelines.map((p) => p.id),
+    routingProfiles: ROUTING_PROFILES,
+  });
 });
 
-router.post('/v1/pipelines/run', async (req, res, next) => {
+router.post("/v1/pipelines/run", async (req, res, next) => {
   try {
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const pipelineId = typeof body.pipelineId === 'string' ? body.pipelineId : undefined;
-    let steps;
-
-    if (pipelineId) {
-      const pipeline = predefinedPipelines.find(p => p.id === pipelineId);
-      if (!pipeline) {
-        return res.status(404).json({ error: 'Pipeline not found' });
-      }
-      steps = pipeline.steps;
-    } else {
-      steps = body.steps;
+    const resolved = resolveStepsAndProfile(req);
+    if ("error" in resolved) {
+      return res.status(404).json({ error: resolved.error });
     }
 
-    const result = await runPipeline({
-      pipelineId,
-      steps,
-      input: body.input,
-      continueOnError: body.continueOnError,
-    });
+    const result = await runPipeline(resolved);
     res.json(result);
   } catch (error) {
     next(error);
+  }
+});
+
+router.post("/v1/pipelines/run/stream", async (req, res) => {
+  const resolved = resolveStepsAndProfile(req);
+  if ("error" in resolved) {
+    res.status(404).json({ error: resolved.error });
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") {
+    res.flushHeaders();
+  }
+
+  const sendSse = (event: string, payload: unknown) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}
+`);
+    res.write(`data: ${JSON.stringify(payload)}
+
+`);
+  };
+
+  try {
+    await runPipeline(resolved, {
+      onEvent: (evt) => {
+        sendSse(evt.type, evt);
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    sendSse("pipeline_error", {
+      type: "pipeline_error",
+      error: message,
+      timestamp: Date.now(),
+    });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 

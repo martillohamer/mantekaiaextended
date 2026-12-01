@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+type RoutingProfile = "auto" | "fast" | "reasoning" | "cheap";
 
 interface ModelHealthEntry {
   platform: string;
@@ -33,20 +35,24 @@ interface HealthResponse {
   realHealth: ModelHealthEntry[];
 }
 
-interface PipelineStepResult {
-  step: number;
-  type: "stt" | "llm" | "tts" | "image" | "search";
-  status: "ok" | "error";
+interface PipelineStepItem {
+  stepIndex: number;
+  step: string;
+  outputKey?: string;
+  status: "running" | "ok" | "error";
+  model?: string;
+  provider?: string;
   latencyMs: number;
   output?: Record<string, unknown>;
   error?: string;
 }
 
-interface PipelineRunResponse {
-  status: "ok" | "partial_error" | "error";
+interface PipelineRunState {
+  status: "running" | "ok" | "partial_error" | "error";
   pipelineId?: string;
+  routingProfile: RoutingProfile;
   totalLatencyMs: number;
-  results: PipelineStepResult[];
+  results: PipelineStepItem[];
 }
 
 interface PipelinePreset {
@@ -58,6 +64,17 @@ interface PipelinePreset {
   steps: string[];
   placeholder: string;
 }
+
+const ROUTING_PROFILE_OPTIONS: Array<{
+  id: RoutingProfile;
+  label: string;
+  hint: string;
+}> = [
+  { id: "auto", label: "Auto", hint: "Equilibrio inteligente + salud real" },
+  { id: "fast", label: "Rápido", hint: "Menor latencia (Flash / Mini / Groq / Cerebras)" },
+  { id: "reasoning", label: "Razonamiento", hint: "Análisis profundo (R1 / Pro / Sonnet / 70B+)" },
+  { id: "cheap", label: "Económico", hint: "Prioriza cuotas gratuitas y coste cero" },
+];
 
 const PIPELINE_PRESETS: PipelinePreset[] = [
   {
@@ -116,8 +133,21 @@ const ERROR_CATEGORY_LABELS: Record<string, string> = {
   other: "Otro error",
 };
 
+function extractLlmText(out: Record<string, unknown>): string | undefined {
+  if (typeof out.text === "string" && out.text.trim()) return out.text;
+  if (Array.isArray(out.choices) && out.choices.length > 0) {
+    const first = out.choices[0] as Record<string, unknown>;
+    const msg = first?.message as Record<string, unknown> | undefined;
+    if (typeof msg?.content === "string" && msg.content.trim()) {
+      return msg.content;
+    }
+  }
+  return undefined;
+}
+
 export default function CommandCenterPage() {
   const [selectedId, setSelectedId] = useState<string>(PIPELINE_PRESETS[0].id);
+  const [routingProfile, setRoutingProfile] = useState<RoutingProfile>("auto");
   const [queryText, setQueryText] = useState<string>(
     "Últimos lanzamientos de modelos open source de inteligencia artificial"
   );
@@ -128,6 +158,11 @@ export default function CommandCenterPage() {
   const [audioMimeType, setAudioMimeType] = useState<string>("audio/webm");
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [micError, setMicError] = useState<string>("");
+
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [runError, setRunError] = useState<string>("");
+  const [runState, setRunState] = useState<PipelineRunState | null>(null);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
@@ -139,38 +174,205 @@ export default function CommandCenterPage() {
     refetchInterval: 5000,
   });
 
-  const runMutation = useMutation<PipelineRunResponse, Error, void>({
-    mutationFn: async () => {
-      const input: Record<string, unknown> = {};
-      if (activePreset.supportsSearch) {
-        input.query = queryText.trim();
-        input.maxResults = maxResults;
-        if (timeRange) input.timeRange = timeRange;
-      } else if (activePreset.requiresAudio) {
-        if (audioBase64) {
-          input.audioBase64 = audioBase64;
-          input.mimeType = audioMimeType;
-        } else {
-          input.text = queryText.trim();
-        }
+  async function executeStreamingPipeline() {
+    setRunError("");
+    setIsRunning(true);
+    const startedAt = Date.now();
+
+    const input: Record<string, unknown> = {};
+    if (activePreset.supportsSearch) {
+      input.query = queryText.trim();
+      input.maxResults = maxResults;
+      if (timeRange) input.timeRange = timeRange;
+    } else if (activePreset.requiresAudio) {
+      if (audioBase64) {
+        input.audio = audioBase64;
+        input.mimeType = audioMimeType;
       } else {
-        input.prompt = queryText.trim();
         input.text = queryText.trim();
       }
+    } else {
+      input.prompt = queryText.trim();
+      input.text = queryText.trim();
+    }
 
-      return apiFetch<PipelineRunResponse>("/v1/pipelines/run", {
+    setRunState({
+      status: "running",
+      pipelineId: activePreset.id,
+      routingProfile,
+      totalLatencyMs: 0,
+      results: [],
+    });
+
+    try {
+      const token = localStorage.getItem("myllm_token");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "x-routing-profile": routingProfile,
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const response = await fetch("/v1/pipelines/run/stream", {
         method: "POST",
+        headers,
         body: JSON.stringify({
           pipelineId: activePreset.id,
+          routingProfile,
           continueOnError,
           input,
         }),
       });
-    },
-    onSuccess: () => {
+
+      if (!response.ok || !response.body) {
+        const errText = await response.text().catch(() => `HTTP ${response.status}`);
+        throw new Error(errText || `Error HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      const handleSseBlock = (block: string) => {
+        const lines = block.split("\n");
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length === 0) return;
+        const payload = JSON.parse(dataLines.join("\n"));
+
+        if (eventName === "step_start") {
+          setRunState((prev) => {
+            const base: PipelineRunState = prev ?? {
+              status: "running",
+              pipelineId: activePreset.id,
+              routingProfile,
+              totalLatencyMs: 0,
+              results: [],
+            };
+            const nextResults = [...base.results];
+            nextResults[payload.stepIndex] = {
+              stepIndex: payload.stepIndex,
+              step: payload.step,
+              outputKey: payload.outputKey,
+              status: "running",
+              latencyMs: 0,
+            };
+            return {
+              ...base,
+              totalLatencyMs: Date.now() - startedAt,
+              results: nextResults,
+            };
+          });
+        } else if (eventName === "step_complete" || eventName === "step_error") {
+          const res = payload.result as {
+            step: string;
+            outputKey?: string;
+            status: "ok" | "error";
+            model?: string;
+            provider?: string;
+            latencyMs: number;
+            output?: Record<string, unknown>;
+            error?: string;
+          };
+          setRunState((prev) => {
+            const base: PipelineRunState = prev ?? {
+              status: "running",
+              pipelineId: activePreset.id,
+              routingProfile,
+              totalLatencyMs: 0,
+              results: [],
+            };
+            const nextResults = [...base.results];
+            nextResults[payload.stepIndex] = {
+              stepIndex: payload.stepIndex,
+              step: res.step,
+              outputKey: res.outputKey,
+              status: res.status,
+              model: res.model,
+              provider: res.provider,
+              latencyMs: res.latencyMs,
+              output: res.output,
+              error: res.error,
+            };
+            return {
+              ...base,
+              totalLatencyMs: Date.now() - startedAt,
+              results: nextResults,
+            };
+          });
+        } else if (eventName === "pipeline_complete") {
+          const finalRes = payload.result as {
+            status: "ok" | "partial_error";
+            pipelineId?: string;
+            routingProfile: RoutingProfile;
+            results: Array<{
+              step: string;
+              outputKey?: string;
+              status: "ok" | "error";
+              model?: string;
+              provider?: string;
+              latencyMs: number;
+              output?: Record<string, unknown>;
+              error?: string;
+            }>;
+          };
+          setRunState({
+            status: finalRes.status,
+            pipelineId: finalRes.pipelineId,
+            routingProfile: finalRes.routingProfile ?? routingProfile,
+            totalLatencyMs: Date.now() - startedAt,
+            results: finalRes.results.map((r, idx) => ({
+              stepIndex: idx,
+              step: r.step,
+              outputKey: r.outputKey,
+              status: r.status,
+              model: r.model,
+              provider: r.provider,
+              latencyMs: r.latencyMs,
+              output: r.output,
+              error: r.error,
+            })),
+          });
+        } else if (eventName === "pipeline_error") {
+          setRunError(String(payload.error || "Error durante el streaming del pipeline"));
+          setRunState((prev) =>
+            prev ? { ...prev, status: "error", totalLatencyMs: Date.now() - startedAt } : null
+          );
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const rawBlock = buffer.slice(0, boundary).trim();
+          buffer = buffer.slice(boundary + 2);
+          if (rawBlock) handleSseBlock(rawBlock);
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+      if (buffer.trim()) {
+        handleSseBlock(buffer.trim());
+      }
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : String(err));
+      setRunState((prev) =>
+        prev ? { ...prev, status: "error", totalLatencyMs: Date.now() - startedAt } : null
+      );
+    } finally {
+      setIsRunning(false);
       healthQuery.refetch();
-    },
-  });
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -222,8 +424,8 @@ export default function CommandCenterPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Command Center · Pipelines & Salud Real"
-        description="Orquestación multimodal encadenada con búsqueda privada SearXNG y telemetría de enrutamiento en tiempo real."
+        title="Command Center · Pipelines, Perfiles & Streaming SSE"
+        description="Orquestación multimodal en tiempo real con perfiles dinámicos de enrutamiento, búsqueda privada SearXNG y telemetría viva."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -244,7 +446,8 @@ export default function CommandCenterPage() {
                   type="button"
                   onClick={() => {
                     setSelectedId(preset.id);
-                    runMutation.reset();
+                    setRunState(null);
+                    setRunError("");
                   }}
                   className={`w-full text-left rounded-lg border p-3.5 transition-all ${
                     isSelected
@@ -284,7 +487,7 @@ export default function CommandCenterPage() {
                 <div>
                   <CardTitle className="text-base">{activePreset.title}</CardTitle>
                   <CardDescription className="text-xs mt-0.5">
-                    Salida encadenada automáticamente entre etapas
+                    Streaming SSE etapa por etapa con perfil de enrutamiento dinámico
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
@@ -300,6 +503,36 @@ export default function CommandCenterPage() {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Perfil de Enrutamiento LLM</Label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {ROUTING_PROFILE_OPTIONS.map((opt) => {
+                    const active = routingProfile === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRoutingProfile(opt.id)}
+                        className={`rounded-md border px-2.5 py-2 text-left transition-all ${
+                          active
+                            ? "border-foreground bg-foreground text-background shadow-sm"
+                            : "border-border bg-background hover:border-foreground/50"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{opt.label}</div>
+                        <div
+                          className={`text-[10px] line-clamp-1 mt-0.5 ${
+                            active ? "text-background/80" : "text-muted-foreground"
+                          }`}
+                        >
+                          {opt.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {activePreset.requiresAudio && (
                 <div className="rounded-md border border-dashed p-3 bg-muted/30 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -379,82 +612,106 @@ export default function CommandCenterPage() {
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-xs text-muted-foreground">
-                  Endpoint: <code>POST /v1/pipelines/run</code>
+                  SSE: <code>POST /v1/pipelines/run/stream</code>
                 </span>
                 <Button
                   type="button"
-                  disabled={runMutation.isPending || (!queryText.trim() && !audioBase64)}
-                  onClick={() => runMutation.mutate()}
+                  disabled={isRunning || (!queryText.trim() && !audioBase64)}
+                  onClick={executeStreamingPipeline}
                 >
-                  {runMutation.isPending ? "Ejecutando cadena..." : "Ejecutar Pipeline"}
+                  {isRunning ? "Transmitiendo etapas SSE..." : "Ejecutar en Streaming"}
                 </Button>
               </div>
             </CardContent>
           </Card>
 
-          {runMutation.isError && (
+          {runError && (
             <Card className="border-destructive">
               <CardContent className="pt-4">
                 <p className="text-sm text-destructive font-medium">Error al ejecutar el pipeline</p>
-                <p className="text-xs text-muted-foreground mt-1">{runMutation.error.message}</p>
+                <p className="text-xs text-muted-foreground mt-1">{runError}</p>
               </CardContent>
             </Card>
           )}
 
-          {runMutation.data && (
+          {runState && (
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">Resultado de la Ejecución</CardTitle>
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-base">Ejecución en Tiempo Real</CardTitle>
+                    <Badge variant="outline" className="uppercase text-[10px]">
+                      perfil: {runState.routingProfile}
+                    </Badge>
+                  </div>
                   <div className="flex items-center gap-2">
                     <Badge
                       variant={
-                        runMutation.data.status === "ok"
+                        runState.status === "ok"
                           ? "default"
-                          : runMutation.data.status === "partial_error"
+                          : runState.status === "running" || runState.status === "partial_error"
                             ? "secondary"
                             : "destructive"
                       }
                     >
-                      {runMutation.data.status}
+                      {runState.status === "running" ? "en progreso..." : runState.status}
                     </Badge>
-                    <Badge variant="outline">{runMutation.data.totalLatencyMs} ms</Badge>
+                    {runState.totalLatencyMs > 0 && (
+                      <Badge variant="outline">{runState.totalLatencyMs} ms</Badge>
+                    )}
                   </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
-                {runMutation.data.results.map((stepRes) => {
+                {runState.results.map((stepRes) => {
                   const out = stepRes.output ?? {};
-                  const routedPlatform = typeof out.routedPlatform === "string" ? out.routedPlatform : undefined;
-                  const routedModel = typeof out.routedModel === "string" ? out.routedModel : undefined;
+                  const routedPlatform =
+                    stepRes.provider ||
+                    (typeof out.routedPlatform === "string" ? out.routedPlatform : undefined);
+                  const routedModel =
+                    stepRes.model ||
+                    (typeof out.routedModel === "string" ? out.routedModel : undefined);
                   const hits = Array.isArray(out.results)
                     ? (out.results as Array<{ title: string; url: string; snippet: string; engine: string }>)
                     : undefined;
-                  const textOut = typeof out.text === "string" ? out.text : undefined;
+                  const textOut = extractLlmText(out);
                   const audioOut = typeof out.audioBase64 === "string" ? out.audioBase64 : undefined;
                   const audioOutMime = typeof out.mimeType === "string" ? out.mimeType : "audio/mpeg";
                   const imageOut = typeof out.imageBase64 === "string" ? out.imageBase64 : undefined;
                   const imageUrlOut = typeof out.imageUrl === "string" ? out.imageUrl : undefined;
 
                   return (
-                    <div key={stepRes.step} className="rounded-lg border p-3.5 space-y-2.5 bg-muted/20">
+                    <div
+                      key={`${stepRes.stepIndex}-${stepRes.step}`}
+                      className="rounded-lg border p-3.5 space-y-2.5 bg-muted/20"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <Badge variant="outline">Paso {stepRes.step}</Badge>
+                          <Badge variant="outline">Paso {stepRes.stepIndex + 1}</Badge>
                           <span className="font-medium text-sm">
-                            {STEP_LABELS[stepRes.type] ?? stepRes.type}
+                            {STEP_LABELS[stepRes.step] ?? stepRes.step}
                           </span>
-                          {routedPlatform && (
+                          {routedPlatform && routedPlatform !== "unknown" && (
                             <code className="text-xs text-muted-foreground">
                               {routedPlatform}
-                              {routedModel ? ` / ${routedModel}` : ""}
+                              {routedModel && routedModel !== "unknown" ? ` / ${routedModel}` : ""}
                             </code>
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">{stepRes.latencyMs} ms</span>
-                          <Badge variant={stepRes.status === "ok" ? "secondary" : "destructive"}>
-                            {stepRes.status}
+                          {stepRes.status !== "running" && (
+                            <span className="text-xs text-muted-foreground">{stepRes.latencyMs} ms</span>
+                          )}
+                          <Badge
+                            variant={
+                              stepRes.status === "ok"
+                                ? "secondary"
+                                : stepRes.status === "running"
+                                  ? "outline"
+                                  : "destructive"
+                            }
+                          >
+                            {stepRes.status === "running" ? "ejecutando..." : stepRes.status}
                           </Badge>
                         </div>
                       </div>
@@ -496,7 +753,7 @@ export default function CommandCenterPage() {
                         </div>
                       )}
 
-                      {textOut && stepRes.type !== "search" && (
+                      {textOut && stepRes.step !== "search" && (
                         <div className="rounded-md bg-background border p-3 text-sm whitespace-pre-wrap leading-relaxed">
                           {textOut}
                         </div>
