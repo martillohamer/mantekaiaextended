@@ -162,12 +162,19 @@ export class RealHealthMonitor {
       state.lastErrorCategory = category;
       state.lastErrorMessage = event.errorMessage;
 
+      const isNotFoundOrGone = /\b(404|410)\b|not found|no se encontr|does not exist/i.test(event.errorMessage ?? "");
       const categoryWeight =
-        category === "rate_limit" ? 35 : category === "timeout" ? 30 : category === "server_error" ? 25 : 20;
+        category === "rate_limit" ? 35 : isNotFoundOrGone ? 50 : category === "timeout" ? 30 : category === "server_error" ? 25 : 20;
 
-      if (state.consecutiveFailures >= 2 || category === "rate_limit") {
+      if (isNotFoundOrGone) {
+        state.cooldownUntil = Math.max(state.cooldownUntil, now + 30 * 60_000);
+        state.basePenalty = Math.min(250, Math.max(state.basePenalty + categoryWeight, 140));
+      } else if (state.consecutiveFailures >= 2 || category === "rate_limit") {
         const exp = Math.min(4, Math.max(0, state.consecutiveFailures - 1));
-        const cooldownMs = Math.min(COOLDOWN_MAX_MS, COOLDOWN_BASE_MS * 2 ** exp);
+        const cooldownMs =
+          category === "rate_limit"
+            ? Math.max(5 * 60_000, Math.min(COOLDOWN_MAX_MS, COOLDOWN_BASE_MS * 2 ** exp))
+            : Math.min(COOLDOWN_MAX_MS, COOLDOWN_BASE_MS * 2 ** exp);
         state.cooldownUntil = Math.max(state.cooldownUntil, now + cooldownMs);
         state.basePenalty = Math.min(250, Math.max(state.basePenalty + categoryWeight, 40 + exp * 25));
       } else {

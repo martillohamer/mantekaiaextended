@@ -965,12 +965,49 @@ export default function CommandCenterPage() {
   const cacheStats = cacheQuery.data;
   const historyRuns = historyQuery.data?.runs ?? [];
   const schedulesList = schedulesQuery.data?.schedules ?? [];
+  const [maxLatencyMs, setMaxLatencyMs] = useState<number>(() => {
+    const saved = localStorage.getItem("manteka_cc_max_latency_ms");
+    return saved ? Math.max(500, Number(saved) || 8000) : 8000;
+  });
+  const [budgetUsd, setBudgetUsd] = useState<string>(() => {
+    return localStorage.getItem("manteka_cc_budget_usd") ?? "5.00";
+  });
+  useEffect(() => {
+    localStorage.setItem("manteka_cc_max_latency_ms", String(maxLatencyMs));
+  }, [maxLatencyMs]);
+  useEffect(() => {
+    localStorage.setItem("manteka_cc_budget_usd", budgetUsd);
+  }, [budgetUsd]);
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Command Center · Pipelines, Historial & Exportación"
         description="Orquestación multimodal SSE, presets personalizados, historial persistente en SQLite y exportación en Markdown/JSON."
+        actions={
+          <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-xs">
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">Latencia máx (ms):</span>
+              <input
+                type="number"
+                min={500}
+                step={500}
+                value={maxLatencyMs}
+                onChange={(e) => setMaxLatencyMs(Math.max(500, Number(e.target.value) || 8000))}
+                className="w-20 rounded border bg-background px-2 py-0.5 text-foreground"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">Presupuesto (USD):</span>
+              <input
+                type="text"
+                value={budgetUsd}
+                onChange={(e) => setBudgetUsd(e.target.value)}
+                className="w-16 rounded border bg-background px-2 py-0.5 text-foreground"
+              />
+            </label>
+          </div>
+        }
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

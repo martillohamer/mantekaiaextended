@@ -113,7 +113,10 @@ analyticsRouter.get('/summary', (req: Request, res: Response) => {
   // which ignored request-count weighting and dropped aux modalities
   // entirely; 1000 fast text reqs + 2 slow image reqs reported the slow one.
   const latencyStat = db.prepare(`
-    SELECT AVG(latency_ms) AS avg_latency_ms
+    SELECT COALESCE(
+      AVG(CASE WHEN status = 'success' THEN latency_ms END),
+      AVG(latency_ms)
+    ) AS avg_latency_ms
     FROM requests
     WHERE created_at >= ? AND latency_ms IS NOT NULL
   `).get(since) as any;
@@ -389,7 +392,7 @@ analyticsRouter.get('/by-key', (req: Request, res: Response) => {
         SUM(CASE WHEN r.status = 'success' THEN COALESCE(r.cost_micro, 0) ELSE 0 END) AS cost
       FROM requests r
       WHERE r.created_at >= ?
-      GROUP BY rk, r.client_key_id
+      GROUP BY rk, COALESCE(r.client_key_id, 'default')
     ) t
     LEFT JOIN client_keys ck ON ck.id = t.client_key_id
     GROUP BY t.client_key_id, ck.name
@@ -397,8 +400,8 @@ analyticsRouter.get('/by-key', (req: Request, res: Response) => {
   `).all(since) as any[];
 
   res.json(rows.map(r => ({
-    clientKeyId: r.client_key_id,
-    name: r.name,
+    clientKeyId: r.client_key_id ?? 'default',
+    name: r.name ?? (r.client_key_id ? r.client_key_id : 'Predeterminado / Panel'),
     totalRequests: r.total_requests,
     successCount: r.success_count,
     errorCount: r.error_count,

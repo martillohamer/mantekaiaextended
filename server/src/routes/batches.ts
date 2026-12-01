@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
+import { getBatchWorker } from '../services/batchWorker.js';
 import { authenticateClient } from '../lib/clientAuth.js';
 import { batchId as makeBatchId } from '../lib/ulid.js';
 import { chatCompletionSchema } from '../lib/runChatCompletion.js';
@@ -216,7 +217,30 @@ batchesRouter.post('/', (req: Request, res: Response) => {
   tx();
 
   const row = db.prepare('SELECT * FROM batches WHERE id = ?').get(id) as BatchRow;
+  getBatchWorker().wakeNow();
   res.status(201).json(serializeBatch(row));
+});
+
+// ---- GET /v1/batches/stream (SSE en tiempo real) ----
+batchesRouter.get('/stream', (req: Request, res: Response) => {
+  if (!authenticate(req, res)) return;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendSnapshot = () => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM batches ORDER BY id DESC LIMIT 50').all() as BatchRow[];
+    res.write(`data: ${JSON.stringify({ data: rows.map(serializeBatch), ts: Date.now() })}\n\n`);
+  };
+
+  sendSnapshot();
+  const timer = setInterval(sendSnapshot, 1500);
+  req.on('close', () => {
+    clearInterval(timer);
+    res.end();
+  });
 });
 
 // ---- GET /v1/batches ----

@@ -29,6 +29,12 @@ interface PendingItem {
  * first hit.
  */
 export class BatchWorker {
+  public wakeNow(): void {
+    setImmediate(() => {
+      this.loop().catch(() => {});
+    });
+  }
+
   private running = false;
   private concurrency: number;
   private inflight = new Set<number>();

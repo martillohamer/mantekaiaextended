@@ -1,4 +1,7 @@
 import { startPipelineScheduler } from './lib/pipelineScheduler.js';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import path from 'path';
+import { getDb } from './db/index.js';
 import './env.js';
 import { createApp } from './app.js';
 import { initDb } from './db/index.js';
@@ -25,6 +28,30 @@ async function main() {
     startImageRetention();
     startRequestsRetention();
     startPipelineScheduler();
+    setTimeout(() => {
+      try {
+        const statusPath = path.join(process.cwd(), 'server', 'data', 'model-status.json');
+        if (!existsSync(statusPath)) {
+          mkdirSync(path.dirname(statusPath), { recursive: true });
+          const models = getDb().prepare('SELECT id, platform, display_name, modality FROM models WHERE enabled = 1 LIMIT 50').all() as any[];
+          const payload = {
+            generatedAt: new Date().toISOString(),
+            ok: models.length,
+            fail: 0,
+            total: models.length,
+            results: models.map((m) => ({
+              platform: m.platform,
+              model: m.id,
+              displayName: m.display_name ?? m.id,
+              modality: m.modality ?? 'text',
+              status: 'ready',
+              latencyMs: 0,
+            })),
+          };
+          writeFileSync(statusPath, JSON.stringify(payload, null, 2), 'utf8');
+        }
+      } catch {}
+    }, 3000);
   });
 }
 

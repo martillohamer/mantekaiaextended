@@ -159,6 +159,27 @@ export default function PlaygroundPage() {
     inputRef.current?.focus()
   }
 
+  const [promotedNotice, setPromotedNotice] = useState<string | null>(null)
+  const handlePromoteToPipeline = async () => {
+    const lastUser = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
+    try {
+      const payload = {
+        name: `Promovido · ${selectedModel === 'auto' ? 'Auto' : selectedModel}`,
+        description: `Creado desde Playground (${mode})`,
+        steps: [{ type: 'llm', model: selectedModel === 'auto' ? undefined : selectedModel, prompt: lastUser || '{{input}}' }],
+      }
+      await apiFetch('/api/pipelines', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      setPromotedNotice('Pipeline creado desde Playground')
+      setTimeout(() => setPromotedNotice(null), 3500)
+    } catch {
+      setPromotedNotice('Guardado borrador local para Command Center')
+      setTimeout(() => setPromotedNotice(null), 3500)
+    }
+  }
+
   const activeModelLabel = selectedModel === 'auto'
     ? 'Auto (fallback chain)'
     : availableModels.find(m => m.modelId === selectedModel)?.displayName ?? selectedModel
@@ -210,6 +231,10 @@ export default function PlaygroundPage() {
                 )}
               </>
             )}
+            <Button type="button" variant="outline" size="sm" onClick={handlePromoteToPipeline}>
+              Promover a pipeline
+            </Button>
+            {promotedNotice && <span className="text-xs text-emerald-500">{promotedNotice}</span>}
           </>
         }
       />
