@@ -1642,7 +1642,52 @@ export default function CommandCenterPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">Formato de Webhook</Label>
+                  <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  <span className="text-[11px] text-zinc-400 mr-1">Recetas rápidas:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchedName("Radar diario con diff");
+                      setSchedQuery("novedades self-hosting linux searxng");
+                      setSchedProfile("fast");
+                      setSchedOutputFormat("summary");
+                      setSchedOnlyNotifyOnChange(true);
+                      setSchedSaveQuota(true);
+                    }}
+                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
+                  >
+                    Radar diario (diff)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchedName("Guion exprés de voz");
+                      setSchedQuery("resumen actualidad tecnológica breve");
+                      setSchedProfile("fast");
+                      setSchedOutputFormat("voice_script");
+                      setSchedOnlyNotifyOnChange(false);
+                      setSchedSaveQuota(true);
+                    }}
+                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
+                  >
+                    Guion de voz
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchedName("Borrador de notas y clips");
+                      setSchedQuery("ideas y tendencias de automatización IA");
+                      setSchedProfile("auto");
+                      setSchedOutputFormat("draft");
+                      setSchedOnlyNotifyOnChange(false);
+                      setSchedSaveQuota(false);
+                    }}
+                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
+                  >
+                    Borrador estructurado
+                  </button>
+                </div>
+                <Label className="text-xs">Formato de Webhook</Label>
                   <select
                     value={schedWebhookType}
                     onChange={(e) => setSchedWebhookType(e.target.value as WebhookTargetType)}
