@@ -448,7 +448,7 @@ export async function executeScheduleNow(scheduleId: string, opts?: { dryRun?: b
       const nextRunAt = computeNextRunAt(startedAt, schedule.intervalMinutes, schedule.cronExpr);
       db.prepare(
         `UPDATE pipeline_schedules
-         SET last_run_at = ?, next_run_at = ?, last_status = error, last_error = ?, run_count = run_count + 1
+         SET last_run_at = ?, next_run_at = ?, last_status = 'error', last_error = ?, run_count = run_count + 1
          WHERE id = ?`
       ).run(startedAt, nextRunAt, `Pipeline no encontrado: ${schedule.pipelineId}`, schedule.id);
       return { schedule: getPipelineScheduleById(schedule.id)! };
@@ -461,7 +461,7 @@ export async function executeScheduleNow(scheduleId: string, opts?: { dryRun?: b
       pipelineId: schedule.pipelineId,
       steps,
       input: schedule.input,
-      routingProfile: schedule.routingProfile,
+      routingProfile: schedule.saveQuota && schedule.routingProfile === "reasoning" ? "fast" : schedule.routingProfile,
       continueOnError: true,
     });
 
@@ -538,7 +538,7 @@ export async function executeScheduleNow(scheduleId: string, opts?: { dryRun?: b
     const nextRunAt = computeNextRunAt(Date.now(), schedule.intervalMinutes, schedule.cronExpr);
     db.prepare(
       `UPDATE pipeline_schedules
-       SET last_run_at = ?, next_run_at = ?, last_status = error, last_error = ?, run_count = run_count + 1
+       SET last_run_at = ?, next_run_at = ?, last_status = 'error', last_error = ?, run_count = run_count + 1
        WHERE id = ?`
     ).run(startedAt, nextRunAt, msg, schedule.id);
     return { schedule: getPipelineScheduleById(schedule.id)! };

@@ -583,13 +583,26 @@ export default function CommandCenterPage() {
     schedulesQuery.refetch();
   }
 
-  async function triggerScheduleNow(id: string) {
+  async function triggerScheduleNow(id: string, dryRun = false) {
     setRunningScheduleId(id);
     try {
-      await apiFetch(`/v1/pipelines/schedules/${encodeURIComponent(id)}/run-now`, {
+      const res = await apiFetch<{
+        dryRun?: boolean;
+        previewText?: string;
+        wouldSkipWebhook?: boolean;
+      }>(`/v1/pipelines/schedules/${encodeURIComponent(id)}/run-now`, {
         method: "POST",
+        body: dryRun ? JSON.stringify({ dryRun: true }) : undefined,
       });
-      await Promise.all([schedulesQuery.refetch(), historyQuery.refetch()]);
+      if (dryRun) {
+        const diffNote = res.wouldSkipWebhook ? " · sin cambios (webhook omitido)" : " · dispararía webhook";
+        const snippet = (res.previewText || "").slice(0, 240);
+        setSchedMsg(`Dry-Run${diffNote}: ${snippet}`);
+      } else {
+        await Promise.all([schedulesQuery.refetch(), historyQuery.refetch()]);
+      }
+    } catch (err) {
+      setSchedMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setRunningScheduleId("");
     }
@@ -1856,6 +1869,17 @@ export default function CommandCenterPage() {
                             onClick={() => triggerScheduleNow(sc.id)}
                           >
                             {runningScheduleId === sc.id ? "Ejecutando..." : "Ejecutar ahora"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            disabled={runningScheduleId === sc.id}
+                            onClick={() => triggerScheduleNow(sc.id, true)}
+                            title="Simular ejecución sin disparar webhook ni sumar ejecuciones"
+                          >
+                            Simular
                           </Button>
                           <Button
                             type="button"
