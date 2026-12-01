@@ -24,6 +24,8 @@ interface PipelineScheduleRecord {
   cronExpr?: string;
   webhookUrl?: string;
   webhookType: WebhookTargetType;
+  outputFormat?: "summary" | "voice_script" | "draft";
+  onlyNotifyOnChange?: boolean;
   webhookSecret?: string;
   telegramChatId?: string;
   enabled: boolean;
@@ -276,6 +278,8 @@ export default function CommandCenterPage() {
   const [schedQuery, setSchedQuery] = useState<string>("");
   const [schedInterval, setSchedInterval] = useState<number>(60);
   const [schedCronExpr, setSchedCronExpr] = useState<string>("");
+  const [schedOutputFormat, setSchedOutputFormat] = useState<"summary" | "voice_script" | "draft">("summary");
+  const [schedOnlyNotifyOnChange, setSchedOnlyNotifyOnChange] = useState<boolean>(false);
   const [schedWebhookType, setSchedWebhookType] = useState<WebhookTargetType>("discord");
   const [schedWebhookUrl, setSchedWebhookUrl] = useState<string>("");
   const [schedWebhookSecret, setSchedWebhookSecret] = useState<string>("");
@@ -518,6 +522,8 @@ export default function CommandCenterPage() {
           intervalMinutes: schedInterval,
           cronExpr: schedCronExpr.trim() || undefined,
           webhookType: schedWebhookType,
+          outputFormat: schedOutputFormat,
+          onlyNotifyOnChange: schedOnlyNotifyOnChange,
           webhookUrl: schedWebhookUrl.trim() || undefined,
           webhookSecret: schedWebhookSecret.trim() || undefined,
           telegramChatId: schedTelegramChatId.trim() || undefined,
@@ -1645,6 +1651,30 @@ export default function CommandCenterPage() {
                     <option value="generic">Webhook JSON Genérico</option>
                   </select>
                 </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Formato de Salida</Label>
+                  <select
+                    value={schedOutputFormat}
+                    onChange={(e) => setSchedOutputFormat(e.target.value as "summary" | "voice_script" | "draft")}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                  >
+                    <option value="summary">Resumen con fuentes</option>
+                    <option value="voice_script">Guion de locución (voz)</option>
+                    <option value="draft">Borrador estructurado</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 pt-5">
+                  <input
+                    id="sched-diff-toggle"
+                    type="checkbox"
+                    checked={schedOnlyNotifyOnChange}
+                    onChange={(e) => setSchedOnlyNotifyOnChange(e.target.checked)}
+                    className="rounded border-input"
+                  />
+                  <Label htmlFor="sched-diff-toggle" className="text-xs cursor-pointer">
+                    Solo notificar si cambia algo (diff)
+                  </Label>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1730,7 +1760,7 @@ export default function CommandCenterPage() {
                       <TableCell className="text-xs">
                         {sc.webhookUrl ? (
                           <Badge variant="secondary" className="uppercase text-[10px]">
-                            {sc.webhookType}
+                            {sc.webhookType} · {sc.outputFormat ?? "summary"}{sc.onlyNotifyOnChange ? " · diff" : ""}
                           </Badge>
                         ) : (
                           <span className="text-muted-foreground">Solo historial</span>

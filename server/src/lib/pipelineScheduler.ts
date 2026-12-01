@@ -6,6 +6,7 @@ import { runPipeline, type PipelineRunResult } from "./runPipeline.js";
 import { getCustomPipelineById } from "./customPipelines.js";
 
 export type WebhookTargetType = "generic" | "discord" | "telegram" | "n8n";
+export type ScheduleOutputFormat = "summary" | "voice_script" | "draft";
 
 export interface PipelineScheduleRecord {
   id: string;
@@ -17,6 +18,9 @@ export interface PipelineScheduleRecord {
   cronExpr?: string;
   webhookUrl?: string;
   webhookType: WebhookTargetType;
+  outputFormat?: ScheduleOutputFormat;
+  onlyNotifyOnChange?: boolean;
+  lastSummaryHash?: string;
   webhookSecret?: string;
   telegramChatId?: string;
   enabled: boolean;
@@ -37,6 +41,8 @@ const createScheduleSchema = z.object({
   cronExpr: z.string().max(64).optional(),
   webhookUrl: z.string().url().optional().or(z.literal("")),
   webhookType: z.enum(["generic", "discord", "telegram", "n8n"]).optional(),
+  outputFormat: z.enum(["summary", "voice_script", "draft"]).optional(),
+  onlyNotifyOnChange: z.boolean().optional(),
   webhookSecret: z.string().max(256).optional(),
   telegramChatId: z.string().max(128).optional(),
   enabled: z.boolean().optional(),
@@ -82,6 +88,9 @@ function ensureSchedulesTable(): void {
       cron_expr TEXT,
       webhook_url TEXT,
       webhook_type TEXT NOT NULL DEFAULT "generic",
+      output_format TEXT NOT NULL DEFAULT "summary",
+      only_notify_on_change INTEGER NOT NULL DEFAULT 0,
+      last_summary_hash TEXT,
       webhook_secret TEXT,
       telegram_chat_id TEXT,
       enabled INTEGER NOT NULL DEFAULT 1,
@@ -159,6 +168,9 @@ function rowToSchedule(row: Record<string, unknown>): PipelineScheduleRecord {
     cronExpr: row.cron_expr ? String(row.cron_expr) : undefined,
     webhookUrl: row.webhook_url ? String(row.webhook_url) : undefined,
     webhookType: (row.webhook_type as WebhookTargetType) || "generic",
+    outputFormat: (row.output_format as ScheduleOutputFormat) || "summary",
+    onlyNotifyOnChange: Number(row.only_notify_on_change) === 1,
+    lastSummaryHash: row.last_summary_hash ? String(row.last_summary_hash) : undefined,
     webhookSecret: row.webhook_secret ? String(row.webhook_secret) : undefined,
     telegramChatId: row.telegram_chat_id ? String(row.telegram_chat_id) : undefined,
     enabled: Number(row.enabled) === 1,
@@ -201,12 +213,14 @@ export function createPipelineSchedule(rawInput: unknown): PipelineScheduleRecor
   const routingProfile = normalizeRoutingProfile(parsed.routingProfile);
   const webhookUrl = parsed.webhookUrl?.trim() || undefined;
   const webhookType: WebhookTargetType = parsed.webhookType ?? "generic";
+  const outputFormat: ScheduleOutputFormat = parsed.outputFormat ?? "summary";
+  const onlyNotifyOnChange = Boolean(parsed.onlyNotifyOnChange);
   const enabled = parsed.enabled !== false;
 
   db.prepare(
     `INSERT INTO pipeline_schedules
-      (id, name, pipeline_id, routing_profile, input_json, interval_minutes, cron_expr, webhook_url, webhook_type, webhook_secret, telegram_chat_id, enabled, next_run_at, run_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      (id, name, pipeline_id, routing_profile, input_json, interval_minutes, cron_expr, webhook_url, webhook_type, output_format, only_notify_on_change, webhook_secret, telegram_chat_id, enabled, next_run_at, run_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
   ).run(
     id,
     parsed.name.trim(),
@@ -217,6 +231,8 @@ export function createPipelineSchedule(rawInput: unknown): PipelineScheduleRecor
     cronExpr ?? null,
     webhookUrl ?? null,
     webhookType,
+    outputFormat,
+    onlyNotifyOnChange ? 1 : 0,
     parsed.webhookSecret?.trim() || null,
     parsed.telegramChatId?.trim() || null,
     enabled ? 1 : 0,
@@ -284,9 +300,35 @@ function extractMainSummaryText(result: PipelineRunResult): string {
   return `Ejecución completada con estado: ${result.status}`;
 }
 
+function formatOutputForSchedule(rawText: string, scheduleName: string, format: ScheduleOutputFormat): string {
+  const clean = rawText.replace(/\s+/g, " ").trim();
+  if (format === "voice_script") {
+    const spoken = rawText
+      .replace(/https?:\/\/\S+/g, "")
+      .replace(/[#*_`>-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return `Guion para ${scheduleName}: ${spoken}`;
+  }
+  if (format === "draft") {
+    const bullets = rawText
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 6)
+      .map((l) => (l.startsWith("-") || l.startsWith("*") ? l : `- ${l}`))
+      .join("\n");
+    return `Borrador — ${scheduleName}\n\nPuntos clave:\n${bullets || clean}`;
+  }
+  return rawText;
+}
+
 export async function dispatchScheduleWebhook(params: {
   webhookUrl: string;
   webhookType: WebhookTargetType;
+  outputFormat?: ScheduleOutputFormat;
+  onlyNotifyOnChange?: boolean;
+  lastSummaryHash?: string;
   webhookSecret?: string;
   telegramChatId?: string;
   scheduleName: string;
@@ -414,15 +456,28 @@ export async function executeScheduleNow(scheduleId: string): Promise<{
       continueOnError: true,
     });
 
-    const summaryText = extractMainSummaryText(runResult);
+    const rawSummary = extractMainSummaryText(runResult);
+    const summaryText = formatOutputForSchedule(rawSummary, schedule.name, schedule.outputFormat ?? "summary");
+    const normalizedHash = crypto
+      .createHash("sha256")
+      .update(rawSummary.replace(/\s+/g, " ").trim().toLowerCase())
+      .digest("hex");
+    const unchanged =
+      schedule.onlyNotifyOnChange &&
+      Boolean(schedule.lastSummaryHash) &&
+      schedule.lastSummaryHash === normalizedHash;
+
     let webhookResult: { ok: boolean; statusCode: number; responseText: string } | undefined;
     let webhookErr: string | null = null;
 
-    if (schedule.webhookUrl) {
+    if (schedule.webhookUrl && !unchanged) {
       try {
         webhookResult = await dispatchScheduleWebhook({
           webhookUrl: schedule.webhookUrl,
           webhookType: schedule.webhookType,
+          outputFormat: schedule.outputFormat,
+          onlyNotifyOnChange: schedule.onlyNotifyOnChange,
+          lastSummaryHash: schedule.lastSummaryHash,
           webhookSecret: schedule.webhookSecret,
           telegramChatId: schedule.telegramChatId,
           scheduleName: schedule.name,
@@ -432,6 +487,7 @@ export async function executeScheduleNow(scheduleId: string): Promise<{
           summaryText,
           rawPayload: {
             routingProfile: runResult.routingProfile,
+            outputFormat: schedule.outputFormat,
             finalOutput: runResult.finalOutput,
           },
         });
@@ -441,14 +497,16 @@ export async function executeScheduleNow(scheduleId: string): Promise<{
       } catch (wErr) {
         webhookErr = wErr instanceof Error ? wErr.message : String(wErr);
       }
+    } else if (unchanged) {
+      webhookResult = { ok: true, statusCode: 204, responseText: "skipped_no_change" };
     }
 
     const nextRunAt = computeNextRunAt(Date.now(), schedule.intervalMinutes, schedule.cronExpr);
     db.prepare(
       `UPDATE pipeline_schedules
-       SET last_run_at = ?, next_run_at = ?, last_status = ?, last_error = ?, run_count = run_count + 1
+       SET last_run_at = ?, next_run_at = ?, last_status = ?, last_error = ?, last_summary_hash = ?, run_count = run_count + 1
        WHERE id = ?`
-    ).run(startedAt, nextRunAt, runResult.status, webhookErr, schedule.id);
+    ).run(startedAt, nextRunAt, runResult.status, webhookErr, normalizedHash, schedule.id);
 
     return {
       schedule: getPipelineScheduleById(schedule.id)!,
