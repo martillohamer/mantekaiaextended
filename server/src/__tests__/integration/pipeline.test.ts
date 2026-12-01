@@ -1,7 +1,30 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import type { Express } from "express";
+
+const mockRunAudioTranscription = vi.fn();
+const mockRunChatCompletion = vi.fn();
+const mockRunAudioSpeech = vi.fn();
+const mockRunImageGeneration = vi.fn();
+
+vi.mock("../../lib/runAudioTranscription.js", () => ({
+  runAudioTranscription: (...args: unknown[]) => mockRunAudioTranscription(...args),
+}));
+
+vi.mock("../../lib/runChatCompletion.js", () => ({
+  runChatCompletion: (...args: unknown[]) => mockRunChatCompletion(...args),
+}));
+
+vi.mock("../../lib/runAudioSpeech.js", () => ({
+  runAudioSpeech: (...args: unknown[]) => mockRunAudioSpeech(...args),
+}));
+
+vi.mock("../../lib/runImageGeneration.js", () => ({
+  runImageGeneration: (...args: unknown[]) => mockRunImageGeneration(...args),
+}));
+
 import { createApp } from "../../app.js";
 import { initDb } from "../../db/index.js";
+import { realHealthMonitor } from "../../services/realHealth.js";
 
 async function sendJson(app: Express, method: string, path: string, payload?: unknown) {
   const server = app.listen(0);
@@ -34,6 +57,11 @@ describe("Pipelines multimodales y salud real", () => {
     app = createApp();
   });
 
+  beforeEach(() => {
+    vi.clearAllMocks();
+    realHealthMonitor.reset();
+  });
+
   it("lista los pipelines predefinidos en GET /v1/pipelines", async () => {
     const res = await sendJson(app, "GET", "/v1/pipelines");
     expect(res.status).toBe(200);
@@ -47,8 +75,109 @@ describe("Pipelines multimodales y salud real", () => {
     expect(res.body).toMatchObject({ realHealth: expect.any(Array) });
   });
 
-  it("rechaza payloads invalidos en POST /v1/pipelines/run", async () => {
+  it("rechaza payloads invalidos con 400 en POST /v1/pipelines/run", async () => {
     const res = await sendJson(app, "POST", "/v1/pipelines/run", { steps: [] });
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).toBe(400);
+  });
+
+  it("encadena input inicial -> stt -> llm -> tts y registra telemetria en realHealthMonitor", async () => {
+    mockRunAudioTranscription.mockResolvedValue({
+      text: "Resume el estado del servidor",
+      routedModel: "whisper-large-v3",
+      routedPlatform: "groq",
+      latencyMs: 120,
+    });
+
+    mockRunChatCompletion.mockResolvedValue({
+      choices: [{ message: { role: "assistant", content: "Todos los servicios estan operativos." } }],
+      routedModel: "llama-3.3-70b-versatile",
+      routedPlatform: "groq",
+      latencyMs: 240,
+    });
+
+    mockRunAudioSpeech.mockResolvedValue({
+      audioBase64: "UklGRiQAAABXQVZF",
+      mimeType: "audio/mp3",
+      routedModel: "melotts",
+      routedPlatform: "cloudflare",
+      latencyMs: 180,
+    });
+
+    const res = await sendJson(app, "POST", "/v1/pipelines/run", {
+      pipelineId: "voice-to-reply",
+      input: { audio: "data:audio/wav;base64,UklGRg==" },
+    });
+
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      pipelineId: string;
+      status: string;
+      results: Array<{ step: string; status: string; provider: string; model: string }>;
+      finalOutput: Record<string, unknown>;
+    };
+
+    expect(body.pipelineId).toBe("voice-to-reply");
+    expect(body.status).toBe("ok");
+    expect(body.results).toHaveLength(3);
+    expect(body.results.map((r) => r.status)).toEqual(["ok", "ok", "ok"]);
+
+    // Verifica que el texto transcrito llego al LLM y la respuesta del LLM llego al TTS
+    expect(mockRunAudioTranscription).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: "data:audio/wav;base64,UklGRg==" }),
+    );
+    expect(mockRunChatCompletion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [{ role: "user", content: "Resume el estado del servidor" }],
+      }),
+    );
+    expect(mockRunAudioSpeech).toHaveBeenCalledWith(
+      expect.objectContaining({ input: "Todos los servicios estan operativos." }),
+    );
+
+    // Verifica telemetria registrada
+    const snapshot = realHealthMonitor.getSnapshot();
+    expect(snapshot).toHaveLength(3);
+    expect(snapshot.every((entry) => entry.successes === 1 && entry.failures === 0)).toBe(true);
+  });
+
+  it("soporta fallos parciales cuando continueOnError=true y penaliza en realHealthMonitor", async () => {
+    mockRunChatCompletion.mockResolvedValue({
+      choices: [{ message: { role: "assistant", content: "Guion breve para escena 1" } }],
+      routedModel: "gpt-4o-mini",
+      routedPlatform: "openai",
+      latencyMs: 150,
+    });
+
+    const rateLimitErr = Object.assign(new Error("429 Too Many Requests"), {
+      routedPlatform: "together",
+      routedModel: "flux-schnell",
+    });
+    mockRunImageGeneration.mockRejectedValue(rateLimitErr);
+
+    const res = await sendJson(app, "POST", "/v1/pipelines/run", {
+      pipelineId: "prompt-to-visual-brief",
+      input: { text: "Crea un concepto visual futurista" },
+      continueOnError: true,
+    });
+
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      status: string;
+      results: Array<{ step: string; status: string; errorCategory?: string }>;
+      finalOutput: Record<string, unknown>;
+    };
+
+    expect(body.status).toBe("partial_error");
+    expect(body.results).toHaveLength(2);
+    expect(body.results[0].status).toBe("ok");
+    expect(body.results[1]).toMatchObject({
+      step: "image",
+      status: "error",
+      errorCategory: "rate_limit",
+    });
+    expect(body.finalOutput.image).toBeNull();
+
+    const penalty = realHealthMonitor.getPenalty("together", "flux-schnell");
+    expect(penalty).toBeGreaterThan(0);
   });
 });

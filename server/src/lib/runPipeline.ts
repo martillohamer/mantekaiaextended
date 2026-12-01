@@ -3,7 +3,7 @@ import { runChatCompletion } from './runChatCompletion.js';
 import { runImageGeneration } from './runImageGeneration.js';
 import { runAudioTranscription } from './runAudioTranscription.js';
 import { runAudioSpeech } from './runAudioSpeech.js';
-import { classifyError, recordExecutionTelemetry } from '../services/realHealth.js';
+import { classifyError, recordExecutionTelemetry, type ErrorCategory } from '../services/realHealth.js';
 
 const pipelineStepSchema = z.object({
   type: z.enum(['stt', 'tts', 'llm', 'image', 'embedding']),
@@ -15,27 +15,91 @@ const pipelineStepSchema = z.object({
 const pipelineSchema = z.object({
   pipelineId: z.string().optional(),
   steps: z.array(pipelineStepSchema).min(1),
+  input: z.record(z.any()).optional(),
+  continueOnError: z.boolean().optional(),
 });
+
+export interface PipelineStepResult {
+  step: string;
+  status: 'ok' | 'error';
+  model?: string;
+  provider?: string;
+  latencyMs: number;
+  output?: unknown;
+  error?: string;
+  errorCategory?: ErrorCategory;
+}
+
+export interface PipelineRunResult {
+  pipelineId?: string;
+  status: 'ok' | 'partial_error';
+  results: PipelineStepResult[];
+  finalOutput: Record<string, unknown>;
+}
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-export async function runPipeline(input: unknown) {
-  const parsed = pipelineSchema.parse(input);
-  const { pipelineId, steps } = parsed;
-  const context: Record<string, unknown> = {};
-  const results: Array<Record<string, unknown>> = [];
+function extractTextFromValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  const rec = asRecord(value);
+  if (typeof rec.text === "string") return rec.text;
+  if (typeof rec.content === "string") return rec.content;
+  if (typeof rec.prompt === "string") return rec.prompt;
+
+  // Salida estándar de runChatCompletion (OpenAI ChatCompletionResponse)
+  if (Array.isArray(rec.choices) && rec.choices.length > 0) {
+    const firstChoice = asRecord(rec.choices[0]);
+    const message = asRecord(firstChoice.message);
+    if (typeof message.content === "string") {
+      return message.content;
+    }
+  }
+  return "";
+}
+
+function extractFailureTarget(
+  error: unknown,
+  stepParams: Record<string, unknown>,
+  stepType: string,
+): { platform: string; modelId: string } {
+  const errRec = asRecord(error);
+  const platform =
+    typeof errRec.routedPlatform === "string"
+      ? errRec.routedPlatform
+      : typeof errRec.platform === "string"
+        ? errRec.platform
+        : typeof stepParams.platform === "string"
+          ? stepParams.platform
+          : "pipeline";
+
+  const modelId =
+    typeof errRec.routedModel === "string"
+      ? errRec.routedModel
+      : typeof errRec.model === "string"
+        ? errRec.model
+        : typeof stepParams.model === "string"
+          ? stepParams.model
+          : stepType;
+
+  return { platform, modelId };
+}
+
+export async function runPipeline(rawInput: unknown): Promise<PipelineRunResult> {
+  const parsed = pipelineSchema.parse(rawInput);
+  const { pipelineId, steps, input, continueOnError = false } = parsed;
+  const context: Record<string, unknown> = { ...(input ?? {}) };
+  const results: PipelineStepResult[] = [];
+  let hasErrors = false;
 
   for (const step of steps) {
     const stepStart = Date.now();
     try {
-      let inputData;
-      if (step.inputKey) {
-        inputData = context[step.inputKey];
-      }
+      // Si el paso define inputKey, lee esa clave; si no, hace fallback al contexto inicial (input)
+      const inputData = step.inputKey ? context[step.inputKey] : context;
 
-      let output;
+      let output: unknown;
       switch (step.type) {
         case 'llm': {
           const p = asRecord(step.params);
@@ -46,13 +110,8 @@ export async function runPipeline(input: unknown) {
               ? p.messages
               : [];
           const fallbackText =
-            typeof rec.text === "string"
-              ? rec.text
-              : typeof inputData === "string"
-                ? inputData
-                : typeof p.prompt === "string"
-                  ? p.prompt
-                  : "";
+            extractTextFromValue(inputData) ||
+            (typeof p.prompt === "string" ? p.prompt : typeof p.text === "string" ? p.text : "");
           const messages =
             rawMessages.length > 0
               ? (rawMessages as Parameters<typeof runChatCompletion>[0]["messages"])
@@ -62,15 +121,9 @@ export async function runPipeline(input: unknown) {
         }
         case 'image': {
           const p = asRecord(step.params);
-          const rec = asRecord(inputData);
           const rawPrompt =
-            typeof rec.text === "string"
-              ? rec.text
-              : typeof inputData === "string"
-                ? inputData
-                : typeof p.prompt === "string"
-                  ? p.prompt
-                  : "";
+            extractTextFromValue(inputData) ||
+            (typeof p.prompt === "string" ? p.prompt : "");
           output = await runImageGeneration({ ...(p as Record<string, unknown>), prompt: rawPrompt });
           break;
         }
@@ -90,16 +143,10 @@ export async function runPipeline(input: unknown) {
         }
         case 'tts': {
           const p = asRecord(step.params);
-          const rec = asRecord(inputData);
-          const rawInput =
-            typeof rec.text === "string"
-              ? rec.text
-              : typeof inputData === "string"
-                ? inputData
-                : typeof p.input === "string"
-                  ? p.input
-                  : "";
-          output = await runAudioSpeech({ ...(p as Record<string, unknown>), input: rawInput });
+          const rawText =
+            extractTextFromValue(inputData) ||
+            (typeof p.input === "string" ? p.input : typeof p.text === "string" ? p.text : "");
+          output = await runAudioSpeech({ ...(p as Record<string, unknown>), input: rawText });
           break;
         }
         default:
@@ -110,6 +157,7 @@ export async function runPipeline(input: unknown) {
       const modelId = typeof outRec.routedModel === 'string' ? outRec.routedModel : 'unknown';
       const platform = typeof outRec.routedPlatform === 'string' ? outRec.routedPlatform : 'unknown';
       const latencyMs = typeof outRec.latencyMs === 'number' ? outRec.latencyMs : Date.now() - stepStart;
+
       recordExecutionTelemetry({
         platform,
         modelId,
@@ -117,36 +165,56 @@ export async function runPipeline(input: unknown) {
         success: true,
         step: step.type,
       });
+
       context[step.outputKey] = output;
       results.push({
         step: step.type,
-        model: output.routedModel,
-        provider: output.routedPlatform,
-        latencyMs: output.latencyMs,
-        output: output,
+        status: 'ok',
+        model: modelId,
+        provider: platform,
+        latencyMs,
+        output,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      const latencyMs = Date.now() - stepStart;
+      const errorCategory = classifyError(error);
       const stepParams = asRecord(step.params);
+      const target = extractFailureTarget(error, stepParams, step.type);
+
       recordExecutionTelemetry({
-        platform: typeof stepParams.platform === 'string' ? stepParams.platform : 'pipeline',
-        modelId: typeof stepParams.model === 'string' ? stepParams.model : step.type,
-        latencyMs: Date.now() - stepStart,
+        platform: target.platform,
+        modelId: target.modelId,
+        latencyMs,
         success: false,
-        errorCategory: classifyError(error),
+        errorCategory,
         errorMessage: message,
         step: step.type,
       });
+
+      hasErrors = true;
+      context[step.outputKey] = null;
       results.push({
         step: step.type,
+        status: 'error',
+        latencyMs,
         error: message,
+        errorCategory,
       });
-      throw error;
+
+      if (!continueOnError) {
+        if (error && typeof error === "object") {
+          (error as Record<string, unknown>).pipelineResults = results;
+          (error as Record<string, unknown>).partialOutput = context;
+        }
+        throw error;
+      }
     }
   }
 
   return {
     pipelineId,
+    status: hasErrors ? 'partial_error' : 'ok',
     results,
     finalOutput: context,
   };
