@@ -23,6 +23,9 @@ RUN npm run build
 # ---------- runtime ----------
 # Same base image so the compiled better-sqlite3 binary is ABI-compatible.
 FROM node:20-slim AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3001

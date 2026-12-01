@@ -139,13 +139,26 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       if (providedBuf) {
         await fs.writeFile(imgPath, providedBuf);
       } else {
-        const gen = await runImageGeneration({
-          prompt: `Escena documental histórica cinematográfica, alta definición, composición dramática: ${scenes[i]}`,
-          n: 1,
-          size: '1024x768',
-          quality: input.tier === 'profesional' ? 'hd' : 'standard',
-        });
-        await fs.writeFile(imgPath, gen.images[0]);
+        try {
+          const gen = await runImageGeneration({
+            prompt: `Escena documental histórica cinematográfica, alta definición, composición dramática: ${scenes[i]}`,
+            n: 1,
+            size: '1024x768',
+            quality: input.tier === 'profesional' ? 'hd' : 'standard',
+          });
+          await fs.writeFile(imgPath, gen.images[0]);
+        } catch {
+          await execFileAsync('ffmpeg', [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=0x111622:s=1280x720:d=1',
+            '-frames:v',
+            '1',
+            imgPath,
+          ]);
+        }
       }
       sceneImagePaths.push(imgPath);
     }
