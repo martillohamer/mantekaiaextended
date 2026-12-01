@@ -67,6 +67,33 @@ interface PipelinesCatalogResponse {
   customPipelines: CustomPipelineRecord[];
 }
 
+interface PipelineRunHistorySummary {
+  id: string;
+  pipelineId: string;
+  sessionId?: string;
+  routingProfile: RoutingProfile;
+  status: "ok" | "partial_error" | "error";
+  totalLatencyMs: number;
+  inputSummary: string;
+  stepCount: number;
+  createdAt: number;
+}
+
+interface PipelineRunHistoryDetail extends PipelineRunHistorySummary {
+  input: Record<string, unknown>;
+  results: Array<{
+    step: string;
+    outputKey?: string;
+    status: "ok" | "error";
+    model?: string;
+    provider?: string;
+    latencyMs: number;
+    cached?: boolean;
+    output?: Record<string, unknown>;
+    error?: string;
+  }>;
+}
+
 interface PipelineStepItem {
   stepIndex: number;
   step: string;
@@ -81,6 +108,7 @@ interface PipelineStepItem {
 }
 
 interface PipelineRunState {
+  runId?: string;
   status: "running" | "ok" | "partial_error" | "error";
   pipelineId?: string;
   sessionId?: string;
@@ -217,6 +245,11 @@ export default function CommandCenterPage() {
   const [builderError, setBuilderError] = useState<string>("");
   const [savingCustom, setSavingCustom] = useState<boolean>(false);
 
+  // Filtros del historial persistente (Fase 7)
+  const [historySearch, setHistorySearch] = useState<string>("");
+  const [historyPipelineFilter, setHistoryPipelineFilter] = useState<string>("all");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>("all");
+
   const [queryText, setQueryText] = useState<string>(
     "Últimos lanzamientos de modelos open source de inteligencia artificial"
   );
@@ -238,6 +271,20 @@ export default function CommandCenterPage() {
   const catalogQuery = useQuery<PipelinesCatalogResponse>({
     queryKey: ["command-center-pipelines"],
     queryFn: () => apiFetch<PipelinesCatalogResponse>("/v1/pipelines"),
+  });
+
+  const historyQuery = useQuery<{ runs: PipelineRunHistorySummary[] }>({
+    queryKey: ["command-center-history", historyPipelineFilter, historyStatusFilter, historySearch],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (historyPipelineFilter !== "all") params.set("pipelineId", historyPipelineFilter);
+      if (historyStatusFilter !== "all") params.set("status", historyStatusFilter);
+      if (historySearch.trim()) params.set("q", historySearch.trim());
+      params.set("limit", "25");
+      return apiFetch<{ runs: PipelineRunHistorySummary[] }>(
+        `/v1/pipelines/history?${params.toString()}`
+      );
+    },
   });
 
   const healthQuery = useQuery<HealthResponse>({
@@ -319,6 +366,90 @@ export default function CommandCenterPage() {
     }
   }
 
+  async function inspectHistoryRun(runId: string) {
+    const data = await apiFetch<{ run: PipelineRunHistoryDetail }>(
+      `/v1/pipelines/history/${encodeURIComponent(runId)}`
+    );
+    const r = data.run;
+    setSelectedId(r.pipelineId);
+    setRoutingProfile(r.routingProfile);
+    setRunError("");
+    setRunState({
+      runId: r.id,
+      status: r.status,
+      pipelineId: r.pipelineId,
+      sessionId: r.sessionId,
+      routingProfile: r.routingProfile,
+      totalLatencyMs: r.totalLatencyMs,
+      results: r.results.map((step, idx) => ({
+        stepIndex: idx,
+        step: step.step,
+        outputKey: step.outputKey,
+        status: step.status,
+        model: step.model,
+        provider: step.provider,
+        latencyMs: step.latencyMs,
+        cached: step.cached,
+        output: step.output,
+        error: step.error,
+      })),
+    });
+  }
+
+  async function replayHistoryRun(runId: string) {
+    const data = await apiFetch<{ run: PipelineRunHistoryDetail }>(
+      `/v1/pipelines/history/${encodeURIComponent(runId)}`
+    );
+    const r = data.run;
+    const restoredText =
+      typeof r.input.query === "string"
+        ? r.input.query
+        : typeof r.input.prompt === "string"
+          ? r.input.prompt
+          : typeof r.input.text === "string"
+            ? r.input.text
+            : r.inputSummary;
+
+    setSelectedId(r.pipelineId);
+    setRoutingProfile(r.routingProfile);
+    setQueryText(restoredText);
+    if (typeof r.input.maxResults === "number") setMaxResults(r.input.maxResults);
+    if (typeof r.input.timeRange === "string") setTimeRange(r.input.timeRange);
+
+    await executeStreamingPipeline({
+      overridePipelineId: r.pipelineId,
+      overrideProfile: r.routingProfile,
+      overrideQuery: restoredText,
+      overrideInput: r.input,
+    });
+  }
+
+  async function exportHistoryRunFile(runId: string, format: "md" | "json") {
+    const token = localStorage.getItem("myllm_token");
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(
+      `/v1/pipelines/history/${encodeURIComponent(runId)}/export?format=${format}`,
+      { headers }
+    );
+    const text = await res.text();
+    triggerBlobDownload(
+      `${runId}.${format}`,
+      text,
+      format === "json" ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8"
+    );
+  }
+
+  async function deleteHistoryRunItem(runId: string) {
+    await apiFetch(`/v1/pipelines/history/${encodeURIComponent(runId)}`, { method: "DELETE" });
+    historyQuery.refetch();
+  }
+
+  async function clearAllHistoryRuns() {
+    await apiFetch("/v1/pipelines/history", { method: "DELETE" });
+    historyQuery.refetch();
+  }
+
   async function resetSession() {
     if (sessionId) {
       await apiFetch(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }).catch(() => {});
@@ -345,6 +476,10 @@ export default function CommandCenterPage() {
 
   function exportCurrentRunMarkdown() {
     if (!runState) return;
+    if (runState.runId) {
+      exportHistoryRunFile(runState.runId, "md");
+      return;
+    }
     const lines: string[] = [
       `# Ejecución Pipeline · ${activePreset.title}`,
       "",
@@ -357,34 +492,6 @@ export default function CommandCenterPage() {
       "---",
       "",
     ];
-
-    runState.results.forEach((step) => {
-      const out = step.output ?? {};
-      const textOut = extractLlmText(out);
-      lines.push(
-        `## Paso ${step.stepIndex + 1}: ${STEP_LABELS[step.step] ?? step.step} (${step.status} · ${step.latencyMs} ms${step.cached ? " · CACHE HIT" : ""})`
-      );
-      lines.push("");
-      if (step.provider) {
-        lines.push(`- **Proveedor / Modelo:** \`${step.provider}${step.model ? ` / ${step.model}` : ""}\``);
-      }
-      if (step.error) {
-        lines.push(`- **Error:** ${step.error}`);
-      }
-      if (Array.isArray(out.results)) {
-        lines.push("");
-        lines.push("### Fuentes SearXNG");
-        (out.results as Array<{ title: string; url: string; snippet: string }>).forEach((h, i) => {
-          lines.push(`${i + 1}. [${h.title}](${h.url}) — ${h.snippet}`);
-        });
-      }
-      if (textOut && step.step !== "search") {
-        lines.push("");
-        lines.push(textOut);
-      }
-      lines.push("");
-    });
-
     triggerBlobDownload(
       `pipeline-${activePreset.id}-${Date.now()}.md`,
       lines.join("\n"),
@@ -394,6 +501,10 @@ export default function CommandCenterPage() {
 
   function exportCurrentRunJson() {
     if (!runState) return;
+    if (runState.runId) {
+      exportHistoryRunFile(runState.runId, "json");
+      return;
+    }
     triggerBlobDownload(
       `pipeline-${activePreset.id}-${Date.now()}.json`,
       JSON.stringify(runState, null, 2),
@@ -406,34 +517,47 @@ export default function CommandCenterPage() {
     cacheQuery.refetch();
   }
 
-  async function executeStreamingPipeline() {
+  async function executeStreamingPipeline(overrides?: {
+    overridePipelineId?: string;
+    overrideProfile?: RoutingProfile;
+    overrideQuery?: string;
+    overrideInput?: Record<string, unknown>;
+  }) {
     setRunError("");
     setIsRunning(true);
     const startedAt = Date.now();
     const effectiveSessionId = useSessionMemory ? sessionId : undefined;
+    const targetPipelineId = overrides?.overridePipelineId ?? activePreset.id;
+    const targetProfile = overrides?.overrideProfile ?? routingProfile;
+    const targetQuery = (overrides?.overrideQuery ?? queryText).trim();
+    const targetPreset = allPresets.find((p) => p.id === targetPipelineId) ?? activePreset;
 
-    const input: Record<string, unknown> = {};
-    if (activePreset.supportsSearch) {
-      input.query = queryText.trim();
-      input.maxResults = maxResults;
-      if (timeRange) input.timeRange = timeRange;
-    } else if (activePreset.requiresAudio) {
-      if (audioBase64) {
-        input.audio = audioBase64;
-        input.mimeType = audioMimeType;
+    const input: Record<string, unknown> = overrides?.overrideInput
+      ? { ...overrides.overrideInput }
+      : {};
+    if (!overrides?.overrideInput) {
+      if (targetPreset.supportsSearch) {
+        input.query = targetQuery;
+        input.maxResults = maxResults;
+        if (timeRange) input.timeRange = timeRange;
+      } else if (targetPreset.requiresAudio) {
+        if (audioBase64) {
+          input.audio = audioBase64;
+          input.mimeType = audioMimeType;
+        } else {
+          input.text = targetQuery;
+        }
       } else {
-        input.text = queryText.trim();
+        input.prompt = targetQuery;
+        input.text = targetQuery;
       }
-    } else {
-      input.prompt = queryText.trim();
-      input.text = queryText.trim();
     }
 
     setRunState({
       status: "running",
-      pipelineId: activePreset.id,
+      pipelineId: targetPipelineId,
       sessionId: effectiveSessionId,
-      routingProfile,
+      routingProfile: targetProfile,
       totalLatencyMs: 0,
       results: [],
     });
@@ -443,7 +567,7 @@ export default function CommandCenterPage() {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-        "x-routing-profile": routingProfile,
+        "x-routing-profile": targetProfile,
       };
       if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -451,9 +575,9 @@ export default function CommandCenterPage() {
         method: "POST",
         headers,
         body: JSON.stringify({
-          pipelineId: activePreset.id,
+          pipelineId: targetPipelineId,
           sessionId: effectiveSessionId,
-          routingProfile,
+          routingProfile: targetProfile,
           continueOnError,
           bypassCache: !useCache,
           input,
@@ -487,9 +611,9 @@ export default function CommandCenterPage() {
           setRunState((prev) => {
             const base: PipelineRunState = prev ?? {
               status: "running",
-              pipelineId: activePreset.id,
+              pipelineId: targetPipelineId,
               sessionId: effectiveSessionId,
-              routingProfile,
+              routingProfile: targetProfile,
               totalLatencyMs: 0,
               results: [],
             };
@@ -522,9 +646,9 @@ export default function CommandCenterPage() {
           setRunState((prev) => {
             const base: PipelineRunState = prev ?? {
               status: "running",
-              pipelineId: activePreset.id,
+              pipelineId: targetPipelineId,
               sessionId: effectiveSessionId,
-              routingProfile,
+              routingProfile: targetProfile,
               totalLatencyMs: 0,
               results: [],
             };
@@ -549,6 +673,7 @@ export default function CommandCenterPage() {
           });
         } else if (eventName === "pipeline_complete") {
           const finalRes = payload.result as {
+            runId?: string;
             status: "ok" | "partial_error";
             pipelineId?: string;
             sessionId?: string;
@@ -570,11 +695,12 @@ export default function CommandCenterPage() {
             setSessionMessagesCount(finalRes.sessionMessageCount);
           }
           setRunState({
+            runId: finalRes.runId,
             status: finalRes.status,
             pipelineId: finalRes.pipelineId,
             sessionId: finalRes.sessionId,
             sessionMessageCount: finalRes.sessionMessageCount,
-            routingProfile: finalRes.routingProfile ?? routingProfile,
+            routingProfile: finalRes.routingProfile ?? targetProfile,
             totalLatencyMs: Date.now() - startedAt,
             results: finalRes.results.map((r, idx) => ({
               stepIndex: idx,
@@ -621,6 +747,7 @@ export default function CommandCenterPage() {
       setIsRunning(false);
       healthQuery.refetch();
       cacheQuery.refetch();
+      historyQuery.refetch();
     }
   }
 
@@ -671,12 +798,13 @@ export default function CommandCenterPage() {
   const realHealthList = healthQuery.data?.realHealth ?? [];
   const activeCooldowns = realHealthList.filter((m) => m.cooldownUntil > now).length;
   const cacheStats = cacheQuery.data;
+  const historyRuns = historyQuery.data?.runs ?? [];
 
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Command Center · Pipelines, Presets & Exportación"
-        description="Orquestación multimodal SSE, constructor persistente de pipelines personalizados y exportación en Markdown/JSON."
+        title="Command Center · Pipelines, Historial & Exportación"
+        description="Orquestación multimodal SSE, presets personalizados, historial persistente en SQLite y exportación en Markdown/JSON."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1065,7 +1193,7 @@ export default function CommandCenterPage() {
                 <Button
                   type="button"
                   disabled={isRunning || (!queryText.trim() && !audioBase64)}
-                  onClick={executeStreamingPipeline}
+                  onClick={() => executeStreamingPipeline()}
                 >
                   {isRunning ? "Transmitiendo etapas SSE..." : "Ejecutar en Streaming"}
                 </Button>
@@ -1091,6 +1219,9 @@ export default function CommandCenterPage() {
                     <Badge variant="outline" className="uppercase text-[10px]">
                       perfil: {runState.routingProfile}
                     </Badge>
+                    {runState.runId && (
+                      <code className="text-[11px] text-muted-foreground">{runState.runId}</code>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {runState.status !== "running" && runState.results.length > 0 && (
@@ -1253,6 +1384,181 @@ export default function CommandCenterPage() {
           )}
         </div>
       </div>
+
+      {/* Historial Persistente de Ejecuciones (Fase 7) */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Historial Persistente de Ejecuciones</CardTitle>
+              <CardDescription className="text-xs mt-0.5">
+                Registro SQLite de ejecuciones anteriores para inspeccionar, reejecutar o exportar en .MD/.JSON.
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">{historyRuns.length} registros</Badge>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => historyQuery.refetch()}
+                disabled={historyQuery.isFetching}
+              >
+                {historyQuery.isFetching ? "Cargando..." : "Actualizar"}
+              </Button>
+              {historyRuns.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={clearAllHistoryRuns}>
+                  Vaciar historial
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3">
+            <Input
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Filtrar por consulta o texto de entrada..."
+              className="h-8 text-xs"
+            />
+            <select
+              value={historyPipelineFilter}
+              onChange={(e) => setHistoryPipelineFilter(e.target.value)}
+              className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+            >
+              <option value="all">Todos los pipelines</option>
+              {allPresets.map((p) => (
+                <option key={`hist-opt-${p.id}`} value={p.id}>
+                  {p.title} ({p.id})
+                </option>
+              ))}
+            </select>
+            <select
+              value={historyStatusFilter}
+              onChange={(e) => setHistoryStatusFilter(e.target.value)}
+              className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+            >
+              <option value="all">Todos los estados</option>
+              <option value="ok">Completado (ok)</option>
+              <option value="partial_error">Parcial (partial_error)</option>
+              <option value="error">Error (error)</option>
+            </select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {historyRuns.length === 0 ? (
+            <div className="text-center py-8 text-sm text-muted-foreground border border-dashed rounded-lg">
+              No hay ejecuciones guardadas que coincidan con el filtro actual.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Fecha / ID</TableHead>
+                    <TableHead>Pipeline</TableHead>
+                    <TableHead>Entrada</TableHead>
+                    <TableHead>Estado</TableHead>
+                    <TableHead className="text-right">Latencia</TableHead>
+                    <TableHead className="text-right">Acciones</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {historyRuns.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="text-xs whitespace-nowrap">
+                        <div>{new Date(item.createdAt).toLocaleString()}</div>
+                        <code className="text-[10px] text-muted-foreground">{item.id}</code>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="font-medium">{item.pipelineId}</div>
+                        <Badge variant="outline" className="text-[10px] uppercase mt-0.5">
+                          {item.routingProfile} · {item.stepCount} pasos
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs max-w-xs">
+                        <p className="line-clamp-2" title={item.inputSummary}>
+                          {item.inputSummary}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            item.status === "ok"
+                              ? "default"
+                              : item.status === "partial_error"
+                                ? "secondary"
+                                : "destructive"
+                          }
+                          className="text-[11px]"
+                        >
+                          {item.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs whitespace-nowrap">
+                        {item.totalLatencyMs} ms
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => inspectHistoryRun(item.id)}
+                          >
+                            Ver
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-7 px-2 text-xs"
+                            disabled={isRunning}
+                            onClick={() => replayHistoryRun(item.id)}
+                          >
+                            Reejecutar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-1.5 text-xs"
+                            onClick={() => exportHistoryRunFile(item.id, "md")}
+                            title="Exportar Markdown"
+                          >
+                            .MD
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-1.5 text-xs"
+                            onClick={() => exportHistoryRunFile(item.id, "json")}
+                            title="Exportar JSON"
+                          >
+                            .JSON
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-1.5 text-xs text-destructive"
+                            onClick={() => deleteHistoryRunItem(item.id)}
+                            title="Eliminar registro"
+                          >
+                            ×
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="pb-3">

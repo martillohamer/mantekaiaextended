@@ -11,6 +11,13 @@ import {
   listCustomPipelines,
 } from "../lib/customPipelines.js";
 import { formatSessionAsJson, formatSessionAsMarkdown } from "../lib/sessionExport.js";
+import {
+  clearPipelineRuns,
+  deletePipelineRun,
+  formatRunAsMarkdown,
+  getPipelineRunById,
+  listPipelineRuns,
+} from "../lib/pipelineHistory.js";
 
 const router = Router();
 
@@ -128,6 +135,61 @@ router.delete("/v1/pipelines/custom/:id", (req, res) => {
     return;
   }
   res.json({ id, deleted: true });
+});
+
+// Historial persistente de ejecuciones (Fase 7)
+router.get("/v1/pipelines/history", (req, res) => {
+  const pipelineId = typeof req.query.pipelineId === "string" ? req.query.pipelineId : undefined;
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const q = typeof req.query.q === "string" ? req.query.q : undefined;
+  const limit = req.query.limit ? Number(req.query.limit) : 30;
+  res.json({
+    runs: listPipelineRuns({ pipelineId, status, q, limit }),
+  });
+});
+
+router.get("/v1/pipelines/history/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const run = getPipelineRunById(id);
+  if (!run) {
+    res.status(404).json({ error: "Ejecución no encontrada", id });
+    return;
+  }
+  res.json({ run });
+});
+
+router.get("/v1/pipelines/history/:id/export", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const format = String(req.query.format || "md").toLowerCase();
+  const run = getPipelineRunById(id);
+  if (!run) {
+    res.status(404).json({ error: "Ejecución no encontrada", id });
+    return;
+  }
+  if (format === "json") {
+    res.setHeader("Content-Disposition", `attachment; filename="${run.id}.json"`);
+    res.json(run);
+    return;
+  }
+  const md = formatRunAsMarkdown(run);
+  res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${run.id}.md"`);
+  res.send(md);
+});
+
+router.delete("/v1/pipelines/history/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const deleted = deletePipelineRun(id);
+  if (!deleted) {
+    res.status(404).json({ error: "Ejecución no encontrada", id });
+    return;
+  }
+  res.json({ id, deleted: true });
+});
+
+router.delete("/v1/pipelines/history", (_req, res) => {
+  const cleared = clearPipelineRuns();
+  res.json({ cleared });
 });
 
 router.get("/v1/cache/stats", (_req, res) => {

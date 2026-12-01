@@ -7,6 +7,7 @@ import { runWebSearch } from "./runWebSearch.js";
 import { classifyError, recordExecutionTelemetry, type ErrorCategory } from "../services/realHealth.js";
 import { normalizeRoutingProfile, type RoutingProfile } from "./routingProfiles.js";
 import { sessionMemory } from "./sessionMemory.js";
+import { savePipelineRun } from "./pipelineHistory.js";
 
 const pipelineStepSchema = z.object({
   type: z.enum(["stt", "tts", "llm", "image", "embedding", "search"]),
@@ -39,6 +40,7 @@ export interface PipelineStepResult {
 }
 
 export interface PipelineRunResult {
+  runId?: string;
   pipelineId?: string;
   sessionId?: string;
   sessionMessageCount?: number;
@@ -112,11 +114,28 @@ function extractFailureTarget(
   return { platform, modelId };
 }
 
+function tryPersistRun(params: {
+  pipelineId?: string;
+  sessionId?: string;
+  routingProfile: RoutingProfile;
+  status: "ok" | "partial_error" | "error";
+  totalLatencyMs: number;
+  input?: Record<string, unknown>;
+  results: PipelineStepResult[];
+}): string | undefined {
+  try {
+    return savePipelineRun(params).id;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runPipeline(rawInput: unknown, options?: RunPipelineOptions): Promise<PipelineRunResult> {
   const parsed = pipelineSchema.parse(rawInput);
   const { pipelineId, steps, input, continueOnError = false, bypassCache = false } = parsed;
   const sessionId = parsed.sessionId?.trim() || undefined;
   const pipelineProfile = normalizeRoutingProfile(parsed.routingProfile);
+  const pipelineStart = Date.now();
   const context: Record<string, unknown> = { ...(input ?? {}) };
   const results: PipelineStepResult[] = [];
   let hasErrors = false;
@@ -134,7 +153,7 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
     sessionId,
     routingProfile: pipelineProfile,
     totalSteps: steps.length,
-    timestamp: Date.now(),
+    timestamp: pipelineStart,
   });
 
   for (let i = 0; i < steps.length; i++) {
@@ -319,6 +338,15 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
       });
 
       if (!continueOnError) {
+        tryPersistRun({
+          pipelineId,
+          sessionId,
+          routingProfile: pipelineProfile,
+          status: "error",
+          totalLatencyMs: Date.now() - pipelineStart,
+          input,
+          results,
+        });
         if (error && typeof error === "object") {
           (error as Record<string, unknown>).pipelineResults = results;
           (error as Record<string, unknown>).partialOutput = context;
@@ -334,12 +362,24 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
     sessionMessageCount = rec.messages.length;
   }
 
+  const finalStatus: "ok" | "partial_error" = hasErrors ? "partial_error" : "ok";
+  const runId = tryPersistRun({
+    pipelineId,
+    sessionId,
+    routingProfile: pipelineProfile,
+    status: finalStatus,
+    totalLatencyMs: Date.now() - pipelineStart,
+    input,
+    results,
+  });
+
   const finalResult: PipelineRunResult = {
+    runId,
     pipelineId,
     sessionId,
     sessionMessageCount,
     routingProfile: pipelineProfile,
-    status: hasErrors ? "partial_error" : "ok",
+    status: finalStatus,
     results,
     finalOutput: context,
   };
