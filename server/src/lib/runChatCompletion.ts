@@ -8,6 +8,7 @@ import { clientCtx } from './clientAuth.js';
 import { computeCostMicro } from './pricing.js';
 import { redactSecrets } from './redact.js';
 import { normalizeRoutingProfile, resolveProfileRouting } from './routingProfiles.js';
+import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -145,6 +146,8 @@ export const chatCompletionSchema = z.object({
   // for per-user spend tracking and limit enforcement.
   user: z.string().max(256).optional(),
   routingProfile: z.enum(['auto', 'fast', 'reasoning', 'cheap']).optional(),
+  bypassCache: z.boolean().optional(),
+  cacheTtlMs: z.number().int().min(1000).max(86_400_000).optional(),
 });
 
 export type ChatCompletionRequest = z.infer<typeof chatCompletionSchema>;
@@ -274,6 +277,7 @@ export interface ChatCompletionRunResult {
   routedDisplayName: string;
   attempts: number;
   latencyMs: number;
+  cached?: boolean;
 }
 
 // ---- Helpers ----
@@ -598,6 +602,41 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
   // wins. JSON-mode requests already exclude reasoning (via supports_json_mode
   // gate); the explicit excludeReasoning flag covers the plain-text auto-route.
   const routingProfile = normalizeRoutingProfile(parsed.routingProfile);
+  const effectiveTemp = temperature ?? 0.7;
+  const cacheEligible =
+    !parsed.bypassCache &&
+    !parsed.probe &&
+    !parsed.no_cascade &&
+    effectiveTemp <= 0.2 &&
+    (!tools || tools.length === 0);
+
+  const llmCacheKey = cacheEligible
+    ? responseCache.buildKey("llm", {
+        model: requestedModel ?? null,
+        routingProfile,
+        messages,
+        temperature: effectiveTemp,
+        max_tokens: max_tokens ?? null,
+        response_format: response_format ?? null,
+      })
+    : "";
+
+  if (cacheEligible) {
+    const cachedHit = responseCache.get<{
+      response: ChatCompletionResponse;
+      routedPlatform: string;
+      routedModel: string;
+      routedDisplayName: string;
+    }>(llmCacheKey);
+    if (cachedHit) {
+      return {
+        ...cachedHit,
+        attempts: 0,
+        latencyMs: Math.max(1, Date.now() - start),
+        cached: true,
+      };
+    }
+  }
   const profileDecision = !requestedModel
     ? resolveProfileRouting(getDb(), routingProfile)
     : { profile: routingProfile };
@@ -671,6 +710,20 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
         requestId: reqId,
       });
 
+      if (cacheEligible) {
+        responseCache.set(
+          "llm",
+          llmCacheKey,
+          {
+            response: result,
+            routedPlatform: route.platform,
+            routedModel: route.modelId,
+            routedDisplayName: route.displayName,
+          },
+          parsed.cacheTtlMs ?? DEFAULT_LLM_CACHE_TTL_MS,
+        );
+      }
+
       return {
         response: result,
         routedPlatform: route.platform,
@@ -678,6 +731,7 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
         routedDisplayName: route.displayName,
         attempts: attempt,
         latencyMs: Date.now() - start,
+        cached: false,
       };
     } catch (err: any) {
       const latency = Date.now() - start;

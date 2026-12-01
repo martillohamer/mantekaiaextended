@@ -35,6 +35,19 @@ interface HealthResponse {
   realHealth: ModelHealthEntry[];
 }
 
+interface CacheStatsResponse {
+  entries: number;
+  maxEntries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  hitRate: number;
+  byNamespace: {
+    search: number;
+    llm: number;
+  };
+}
+
 interface PipelineStepItem {
   stepIndex: number;
   step: string;
@@ -43,6 +56,7 @@ interface PipelineStepItem {
   model?: string;
   provider?: string;
   latencyMs: number;
+  cached?: boolean;
   output?: Record<string, unknown>;
   error?: string;
 }
@@ -50,6 +64,8 @@ interface PipelineStepItem {
 interface PipelineRunState {
   status: "running" | "ok" | "partial_error" | "error";
   pipelineId?: string;
+  sessionId?: string;
+  sessionMessageCount?: number;
   routingProfile: RoutingProfile;
   totalLatencyMs: number;
   results: PipelineStepItem[];
@@ -145,9 +161,18 @@ function extractLlmText(out: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
+function makeSessionId(): string {
+  return `ses_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function CommandCenterPage() {
   const [selectedId, setSelectedId] = useState<string>(PIPELINE_PRESETS[0].id);
   const [routingProfile, setRoutingProfile] = useState<RoutingProfile>("auto");
+  const [sessionId, setSessionId] = useState<string>(() => makeSessionId());
+  const [useSessionMemory, setUseSessionMemory] = useState<boolean>(true);
+  const [sessionMessagesCount, setSessionMessagesCount] = useState<number>(0);
+  const [useCache, setUseCache] = useState<boolean>(true);
+
   const [queryText, setQueryText] = useState<string>(
     "Últimos lanzamientos de modelos open source de inteligencia artificial"
   );
@@ -174,10 +199,30 @@ export default function CommandCenterPage() {
     refetchInterval: 5000,
   });
 
+  const cacheQuery = useQuery<CacheStatsResponse>({
+    queryKey: ["command-center-cache"],
+    queryFn: () => apiFetch<CacheStatsResponse>("/v1/cache/stats"),
+    refetchInterval: 5000,
+  });
+
+  async function resetSession() {
+    if (sessionId) {
+      await apiFetch(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }).catch(() => {});
+    }
+    setSessionId(makeSessionId());
+    setSessionMessagesCount(0);
+  }
+
+  async function clearAllCache() {
+    await apiFetch("/v1/cache/clear", { method: "POST", body: JSON.stringify({}) });
+    cacheQuery.refetch();
+  }
+
   async function executeStreamingPipeline() {
     setRunError("");
     setIsRunning(true);
     const startedAt = Date.now();
+    const effectiveSessionId = useSessionMemory ? sessionId : undefined;
 
     const input: Record<string, unknown> = {};
     if (activePreset.supportsSearch) {
@@ -199,6 +244,7 @@ export default function CommandCenterPage() {
     setRunState({
       status: "running",
       pipelineId: activePreset.id,
+      sessionId: effectiveSessionId,
       routingProfile,
       totalLatencyMs: 0,
       results: [],
@@ -218,8 +264,10 @@ export default function CommandCenterPage() {
         headers,
         body: JSON.stringify({
           pipelineId: activePreset.id,
+          sessionId: effectiveSessionId,
           routingProfile,
           continueOnError,
+          bypassCache: !useCache,
           input,
         }),
       });
@@ -252,6 +300,7 @@ export default function CommandCenterPage() {
             const base: PipelineRunState = prev ?? {
               status: "running",
               pipelineId: activePreset.id,
+              sessionId: effectiveSessionId,
               routingProfile,
               totalLatencyMs: 0,
               results: [],
@@ -278,6 +327,7 @@ export default function CommandCenterPage() {
             model?: string;
             provider?: string;
             latencyMs: number;
+            cached?: boolean;
             output?: Record<string, unknown>;
             error?: string;
           };
@@ -285,6 +335,7 @@ export default function CommandCenterPage() {
             const base: PipelineRunState = prev ?? {
               status: "running",
               pipelineId: activePreset.id,
+              sessionId: effectiveSessionId,
               routingProfile,
               totalLatencyMs: 0,
               results: [],
@@ -298,6 +349,7 @@ export default function CommandCenterPage() {
               model: res.model,
               provider: res.provider,
               latencyMs: res.latencyMs,
+              cached: res.cached,
               output: res.output,
               error: res.error,
             };
@@ -311,6 +363,8 @@ export default function CommandCenterPage() {
           const finalRes = payload.result as {
             status: "ok" | "partial_error";
             pipelineId?: string;
+            sessionId?: string;
+            sessionMessageCount?: number;
             routingProfile: RoutingProfile;
             results: Array<{
               step: string;
@@ -319,13 +373,19 @@ export default function CommandCenterPage() {
               model?: string;
               provider?: string;
               latencyMs: number;
+              cached?: boolean;
               output?: Record<string, unknown>;
               error?: string;
             }>;
           };
+          if (typeof finalRes.sessionMessageCount === "number") {
+            setSessionMessagesCount(finalRes.sessionMessageCount);
+          }
           setRunState({
             status: finalRes.status,
             pipelineId: finalRes.pipelineId,
+            sessionId: finalRes.sessionId,
+            sessionMessageCount: finalRes.sessionMessageCount,
             routingProfile: finalRes.routingProfile ?? routingProfile,
             totalLatencyMs: Date.now() - startedAt,
             results: finalRes.results.map((r, idx) => ({
@@ -336,6 +396,7 @@ export default function CommandCenterPage() {
               model: r.model,
               provider: r.provider,
               latencyMs: r.latencyMs,
+              cached: r.cached,
               output: r.output,
               error: r.error,
             })),
@@ -371,6 +432,7 @@ export default function CommandCenterPage() {
     } finally {
       setIsRunning(false);
       healthQuery.refetch();
+      cacheQuery.refetch();
     }
   }
 
@@ -420,12 +482,13 @@ export default function CommandCenterPage() {
   const now = Date.now();
   const realHealthList = healthQuery.data?.realHealth ?? [];
   const activeCooldowns = realHealthList.filter((m) => m.cooldownUntil > now).length;
+  const cacheStats = cacheQuery.data;
 
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Command Center · Pipelines, Perfiles & Streaming SSE"
-        description="Orquestación multimodal en tiempo real con perfiles dinámicos de enrutamiento, búsqueda privada SearXNG y telemetría viva."
+        title="Command Center · Pipelines, Caché TTL & Memoria de Sesión"
+        description="Orquestación multimodal SSE con perfiles dinámicos, memoria conversacional por sesión y caché con TTL."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -483,26 +546,62 @@ export default function CommandCenterPage() {
         <div className="lg:col-span-7 space-y-4">
           <Card>
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <CardTitle className="text-base">{activePreset.title}</CardTitle>
                   <CardDescription className="text-xs mt-0.5">
-                    Streaming SSE etapa por etapa con perfil de enrutamiento dinámico
+                    Streaming SSE etapa por etapa con perfil dinámico, caché TTL y contexto multi-turno
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="continue-on-error" className="text-xs text-muted-foreground cursor-pointer">
-                    Tolerar fallos parciales
-                  </Label>
-                  <Switch
-                    id="continue-on-error"
-                    checked={continueOnError}
-                    onCheckedChange={setContinueOnError}
-                  />
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <Label htmlFor="use-cache" className="text-xs text-muted-foreground cursor-pointer">
+                      Caché TTL
+                    </Label>
+                    <Switch id="use-cache" checked={useCache} onCheckedChange={setUseCache} />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Label htmlFor="continue-on-error" className="text-xs text-muted-foreground cursor-pointer">
+                      Tolerar fallos
+                    </Label>
+                    <Switch
+                      id="continue-on-error"
+                      checked={continueOnError}
+                      onCheckedChange={setContinueOnError}
+                    />
+                  </div>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="rounded-md border bg-muted/25 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="use-session-memory"
+                    checked={useSessionMemory}
+                    onCheckedChange={setUseSessionMemory}
+                  />
+                  <Label htmlFor="use-session-memory" className="text-xs font-medium cursor-pointer">
+                    Memoria de sesión
+                  </Label>
+                  {useSessionMemory && (
+                    <code className="text-[11px] text-muted-foreground bg-background px-1.5 py-0.5 rounded border">
+                      {sessionId}
+                    </code>
+                  )}
+                </div>
+                {useSessionMemory && (
+                  <div className="flex items-center gap-2">
+                    <Badge variant="secondary" className="text-[11px]">
+                      {sessionMessagesCount} msgs en contexto
+                    </Badge>
+                    <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={resetSession}>
+                      Nueva sesión
+                    </Button>
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-1.5">
                 <Label className="text-xs">Perfil de Enrutamiento LLM</Label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -637,7 +736,7 @@ export default function CommandCenterPage() {
           {runState && (
             <Card>
               <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <CardTitle className="text-base">Ejecución en Tiempo Real</CardTitle>
                     <Badge variant="outline" className="uppercase text-[10px]">
@@ -691,6 +790,11 @@ export default function CommandCenterPage() {
                           <span className="font-medium text-sm">
                             {STEP_LABELS[stepRes.step] ?? stepRes.step}
                           </span>
+                          {stepRes.cached && (
+                            <Badge variant="default" className="text-[10px]">
+                              CACHE HIT
+                            </Badge>
+                          )}
                           {routedPlatform && routedPlatform !== "unknown" && (
                             <code className="text-xs text-muted-foreground">
                               {routedPlatform}
@@ -783,16 +887,28 @@ export default function CommandCenterPage() {
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-base">Telemetría de Salud Real y Penalizaciones</CardTitle>
+              <CardTitle className="text-base">Caché TTL y Telemetría de Salud Real</CardTitle>
               <CardDescription className="text-xs mt-0.5">
-                Monitor dinámico por modelo (refresco cada 5s). Penaliza fallos 429/5xx/timeout y se recupera con éxitos reales.
+                Caché LRU en memoria para SearXNG (10m) y LLM determinista (5m) + monitor de salud dinámico.
               </CardDescription>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {cacheStats && (
+                <>
+                  <Badge variant="secondary">
+                    Caché: {cacheStats.entries}/{cacheStats.maxEntries} ({cacheStats.hitRate}% hit)
+                  </Badge>
+                  <Badge variant="outline">
+                    SearXNG: {cacheStats.byNamespace.search} · LLM: {cacheStats.byNamespace.llm}
+                  </Badge>
+                  <Button type="button" variant="outline" size="sm" onClick={clearAllCache}>
+                    Vaciar caché
+                  </Button>
+                </>
+              )}
               {activeCooldowns > 0 && (
                 <Badge variant="destructive">{activeCooldowns} en cooldown</Badge>
               )}
-              <Badge variant="outline">{realHealthList.length} modelos observados</Badge>
               <Button
                 type="button"
                 variant="outline"

@@ -6,6 +6,7 @@ import { runAudioSpeech } from "./runAudioSpeech.js";
 import { runWebSearch } from "./runWebSearch.js";
 import { classifyError, recordExecutionTelemetry, type ErrorCategory } from "../services/realHealth.js";
 import { normalizeRoutingProfile, type RoutingProfile } from "./routingProfiles.js";
+import { sessionMemory } from "./sessionMemory.js";
 
 const pipelineStepSchema = z.object({
   type: z.enum(["stt", "tts", "llm", "image", "embedding", "search"]),
@@ -16,9 +17,11 @@ const pipelineStepSchema = z.object({
 
 const pipelineSchema = z.object({
   pipelineId: z.string().optional(),
+  sessionId: z.string().max(128).optional(),
   steps: z.array(pipelineStepSchema).min(1),
   input: z.record(z.any()).optional(),
   continueOnError: z.boolean().optional(),
+  bypassCache: z.boolean().optional(),
   routingProfile: z.enum(["auto", "fast", "reasoning", "cheap"]).optional(),
 });
 
@@ -29,6 +32,7 @@ export interface PipelineStepResult {
   model?: string;
   provider?: string;
   latencyMs: number;
+  cached?: boolean;
   output?: unknown;
   error?: string;
   errorCategory?: ErrorCategory;
@@ -36,6 +40,8 @@ export interface PipelineStepResult {
 
 export interface PipelineRunResult {
   pipelineId?: string;
+  sessionId?: string;
+  sessionMessageCount?: number;
   routingProfile: RoutingProfile;
   status: "ok" | "partial_error";
   results: PipelineStepResult[];
@@ -43,7 +49,7 @@ export interface PipelineRunResult {
 }
 
 export type PipelineStreamEvent =
-  | { type: "pipeline_start"; pipelineId?: string; routingProfile: RoutingProfile; totalSteps: number; timestamp: number }
+  | { type: "pipeline_start"; pipelineId?: string; sessionId?: string; routingProfile: RoutingProfile; totalSteps: number; timestamp: number }
   | { type: "step_start"; stepIndex: number; step: string; outputKey: string; routingProfile: RoutingProfile; timestamp: number }
   | { type: "step_complete"; stepIndex: number; result: PipelineStepResult; timestamp: number }
   | { type: "step_error"; stepIndex: number; result: PipelineStepResult; timestamp: number }
@@ -108,15 +114,24 @@ function extractFailureTarget(
 
 export async function runPipeline(rawInput: unknown, options?: RunPipelineOptions): Promise<PipelineRunResult> {
   const parsed = pipelineSchema.parse(rawInput);
-  const { pipelineId, steps, input, continueOnError = false } = parsed;
+  const { pipelineId, steps, input, continueOnError = false, bypassCache = false } = parsed;
+  const sessionId = parsed.sessionId?.trim() || undefined;
   const pipelineProfile = normalizeRoutingProfile(parsed.routingProfile);
   const context: Record<string, unknown> = { ...(input ?? {}) };
   const results: PipelineStepResult[] = [];
   let hasErrors = false;
 
+  const priorSessionMessages = sessionId
+    ? sessionMemory.getMessages(sessionId).map((m) => ({ role: m.role, content: m.content }))
+    : [];
+
+  const initialUserTurn = extractTextFromValue(input);
+  let lastAssistantTurn = "";
+
   options?.onEvent?.({
     type: "pipeline_start",
     pipelineId,
+    sessionId,
     routingProfile: pipelineProfile,
     totalSteps: steps.length,
     timestamp: Date.now(),
@@ -158,15 +173,24 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
               : typeof stepParams.text === "string"
                 ? stepParams.text
                 : "");
-          const messages =
+          const currentMessages =
             rawMessages.length > 0
               ? (rawMessages as Parameters<typeof runChatCompletion>[0]["messages"])
               : ([{ role: "user", content: fallbackText || "Hola" }] as Parameters<typeof runChatCompletion>[0]["messages"]);
+
+          const combinedMessages =
+            priorSessionMessages.length > 0
+              ? ([...priorSessionMessages, ...currentMessages] as Parameters<typeof runChatCompletion>[0]["messages"])
+              : currentMessages;
+
           output = await runChatCompletion({
             ...(stepParams as Record<string, unknown>),
             routingProfile: stepProfile,
-            messages,
+            bypassCache,
+            messages: combinedMessages,
           });
+          const assistantExtracted = extractTextFromValue(output);
+          if (assistantExtracted) lastAssistantTurn = assistantExtracted;
           break;
         }
         case "image": {
@@ -211,7 +235,11 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
                   : typeof stepParams.text === "string"
                     ? stepParams.text
                     : "");
-          output = await runWebSearch({ ...(stepParams as Record<string, unknown>), query: rawQuery });
+          output = await runWebSearch({
+            ...(stepParams as Record<string, unknown>),
+            bypassCache,
+            query: rawQuery,
+          });
           break;
         }
         default:
@@ -222,14 +250,17 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
       const modelId = typeof outRec.routedModel === "string" ? outRec.routedModel : "unknown";
       const platform = typeof outRec.routedPlatform === "string" ? outRec.routedPlatform : "unknown";
       const latencyMs = typeof outRec.latencyMs === "number" ? outRec.latencyMs : Date.now() - stepStart;
+      const cached = outRec.cached === true;
 
-      recordExecutionTelemetry({
-        platform,
-        modelId,
-        latencyMs,
-        success: true,
-        step: step.type,
-      });
+      if (!cached) {
+        recordExecutionTelemetry({
+          platform,
+          modelId,
+          latencyMs,
+          success: true,
+          step: step.type,
+        });
+      }
 
       const stepResult: PipelineStepResult = {
         step: step.type,
@@ -238,6 +269,7 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
         model: modelId,
         provider: platform,
         latencyMs,
+        cached,
         output,
       };
 
@@ -296,8 +328,16 @@ export async function runPipeline(rawInput: unknown, options?: RunPipelineOption
     }
   }
 
+  let sessionMessageCount: number | undefined;
+  if (sessionId && (initialUserTurn || lastAssistantTurn)) {
+    const rec = sessionMemory.appendTurn(sessionId, initialUserTurn, lastAssistantTurn, pipelineId);
+    sessionMessageCount = rec.messages.length;
+  }
+
   const finalResult: PipelineRunResult = {
     pipelineId,
+    sessionId,
+    sessionMessageCount,
     routingProfile: pipelineProfile,
     status: hasErrors ? "partial_error" : "ok",
     results,
