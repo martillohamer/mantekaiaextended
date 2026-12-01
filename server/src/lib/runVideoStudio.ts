@@ -163,14 +163,37 @@ export async function runVideoStudio(input: VideoStudioInput): Promise<{
       sceneImagePaths.push(imgPath);
     }
 
-    const voiceRes = await runAudioSpeech({
-      input: scenes.join(' '),
-      voice: input.voice,
-      response_format: 'mp3',
-      speed: input.speech_rate,
-    });
     const voicePath = path.join(tmpDir, 'voice.mp3');
-    await fs.writeFile(voicePath, voiceRes.audio);
+    const fullNarration = scenes.join(' ');
+    const fallbackSec = Math.min(
+      300,
+      Math.max(8, Math.round((fullNarration.split(/\s+/).length / 2.3) / Math.max(0.7, input.speech_rate)))
+    );
+
+    try {
+      const voiceRes = await runAudioSpeech({
+        input: fullNarration,
+        voice: input.voice,
+        response_format: 'mp3',
+        speed: input.speech_rate,
+      });
+      await fs.writeFile(voicePath, voiceRes.audio);
+    } catch {
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        `anullsrc=r=44100:cl=mono`,
+        '-t',
+        String(fallbackSec),
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        '128k',
+        voicePath,
+      ]);
+    }
 
     const estimatedTotalSec = Math.min(
       300,
