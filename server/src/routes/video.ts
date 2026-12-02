@@ -29,6 +29,7 @@ videoRouter.post('/v1/video/studio', async (req: Request, res: Response) => {
     res.setHeader('X-Video-Voice', parsed.data.voice);
     res.status(200).send(result.video);
   } catch (err: unknown) {
+    console.error('[VideoStudio] Error:', err);
     const msg = err instanceof Error ? err.message : 'Error generando el vídeo en Video Studio';
     res.status(500).json({
       error: {
