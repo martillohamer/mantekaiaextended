@@ -1,4 +1,5 @@
 import { videoRouter } from './routes/video.js';
+import productionRouter from "./routes/production.js";
 import { startPipelineScheduler } from './lib/pipelineScheduler.js';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
@@ -54,7 +55,8 @@ async function main() {
       } catch {}
     }, 3000);
   });
-  app.use(videoRouter);
+  app.use(productionRouter);
+app.use(videoRouter);
 }
 
 main().catch(console.error);
