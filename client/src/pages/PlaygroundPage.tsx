@@ -235,11 +235,12 @@ export default function PlaygroundPage() {
     const lastUser = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
     try {
       const payload = {
-        name: `Promovido · ${selectedModel === 'auto' ? 'Auto' : selectedModel}`,
+        title: `Promovido · ${selectedModel === 'auto' ? 'Auto' : selectedModel}`,
+          defaultProfile: 'auto',
         description: `Creado desde Playground (${mode})`,
         steps: [{ type: 'llm', model: selectedModel === 'auto' ? undefined : selectedModel, prompt: lastUser || '{{input}}' }],
       }
-      await apiFetch('/api/pipelines', {
+      await apiFetch('/v1/pipelines/custom', {
         method: 'POST',
         body: JSON.stringify(payload),
       })

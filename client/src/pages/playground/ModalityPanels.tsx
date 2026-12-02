@@ -655,7 +655,7 @@ export function MusicStudioPanel() {
         headers['x-api-key'] = key
       }
 
-      const res: Response = await fetch('/v1/audio/music', {
+      const res: Response = await fetch(`${apiBase()}/v1/audio/music`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -934,7 +934,7 @@ export function VideoStudioPanel() {
         headers['x-api-key'] = key
       }
 
-      const res: Response = await fetch('/v1/video/studio', {
+      const res: Response = await fetch(`${apiBase()}/v1/video/studio`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
