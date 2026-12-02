@@ -61,8 +61,24 @@ export class PollinationsProvider extends BaseProvider {
       if (options?.seed != null) params.set('seed', String(options.seed + idx));
       if (options?.negative_prompt) params.set('negative_prompt', options.negative_prompt);
 
-      const url = `${POLLINATIONS_BASE}${encodeURIComponent(prompt)}?${params.toString()}`;
-      const res = await this.fetchWithTimeout(url, { method: 'GET' }, POLLINATIONS_TIMEOUT_MS);
+      const urls = [
+        `https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?${params.toString()}`,
+        `${POLLINATIONS_BASE}${encodeURIComponent(prompt)}?${params.toString()}`,
+      ];
+      let res: Response | null = null;
+      for (const candidateUrl of urls) {
+        try {
+          const attemptRes = await this.fetchWithTimeout(candidateUrl, { method: "GET" }, POLLINATIONS_TIMEOUT_MS);
+          if (attemptRes.ok && (attemptRes.headers.get("content-type") || "").startsWith("image/")) {
+            res = attemptRes;
+            break;
+          }
+          res = attemptRes;
+        } catch (e) {
+          if (candidateUrl === urls[urls.length - 1]) throw e;
+        }
+      }
+      if (!res) throw new Error("Pollinations.ai: no response");
       if (!res.ok) {
         let msg = res.statusText;
         try { const e = await res.text(); msg = e.slice(0, 200) || msg; } catch { /* binary */ }
