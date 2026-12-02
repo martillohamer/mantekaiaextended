@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, NavLink } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Sun, Moon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import KeysPage from '@/pages/KeysPage'
 import ApiKeysPage from '@/pages/ApiKeysPage'
@@ -13,15 +14,26 @@ import BatchesPage from '@/pages/BatchesPage'
 
 const queryClient = new QueryClient()
 
+const NAV_LINKS = [
+  { to: '/playground', label: 'Playground' },
+  { to: '/command-center', label: 'Command Center' },
+  { to: '/keys', label: 'Provider Keys' },
+  { to: '/api-keys', label: 'API Keys' },
+  { to: '/fallback', label: 'Fallback' },
+  { to: '/analytics', label: 'Analytics' },
+  { to: '/model-status', label: 'Model Status' },
+  { to: '/batches', label: 'Batches' },
+]
+
 function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
   return (
     <NavLink
       to={to}
       className={({ isActive }) =>
-        `relative text-sm px-1 py-4 transition-colors ${
+        `relative text-sm font-medium px-2 py-3.5 rounded-md transition-all whitespace-nowrap ${
           isActive
-            ? 'text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-foreground'
-            : 'text-muted-foreground hover:text-foreground'
+            ? 'text-teal-300 after:absolute after:inset-x-1.5 after:-bottom-px after:h-0.5 after:rounded-full after:bg-teal-400'
+            : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
         }`
       }
     >
@@ -51,21 +63,26 @@ function DarkModeToggle() {
   }
 
   return (
-    <Button variant="ghost" size="sm" onClick={toggle} aria-label="Toggle theme">
-      {dark ? (
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-      ) : (
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-      )}
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={toggle}
+      aria-label="Cambiar tema"
+      className="text-muted-foreground hover:text-foreground hover:bg-muted/50"
+    >
+      {dark ? <Sun className="size-4 text-amber-400" /> : <Moon className="size-4" />}
     </Button>
   )
 }
 
 function Brand() {
   return (
-    <div className="flex items-center gap-2">
-      <span className="inline-block size-2 rounded-full bg-foreground" />
-      <span className="font-semibold tracking-tight text-sm">MyLLM</span>
+    <div className="flex items-center gap-2.5 shrink-0">
+      <span className="relative flex h-2.5 w-2.5">
+        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-60" />
+        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-teal-400" />
+      </span>
+      <span className="font-semibold tracking-tight text-sm text-foreground">MyLLM</span>
     </div>
   )
 }
@@ -74,26 +91,23 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename={import.meta.env.BASE_URL}>
-        <div className="min-h-screen bg-background">
-          <header className="sticky top-0 z-40 bg-background/80 backdrop-blur border-b">
-            <div className="max-w-6xl mx-auto px-6 flex items-center">
+        <div className="min-h-screen bg-background text-foreground">
+          <header className="sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border/80">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 overflow-x-auto">
               <Brand />
-              <nav className="flex items-center gap-6 ml-10">
-                <NavItem to="/playground">Playground</NavItem>
-                <NavItem to="/command-center">Command Center</NavItem>
-                <NavItem to="/keys">Provider Keys</NavItem>
-                <NavItem to="/api-keys">API Keys</NavItem>
-                <NavItem to="/fallback">Fallback</NavItem>
-                <NavItem to="/analytics">Analytics</NavItem>
-                <NavItem to="/model-status">Model Status</NavItem>
-                <NavItem to="/batches">Batches</NavItem>
+              <nav className="flex items-center gap-2 sm:gap-4">
+                {NAV_LINKS.map(item => (
+                  <NavItem key={item.to} to={item.to}>
+                    {item.label}
+                  </NavItem>
+                ))}
               </nav>
-              <div className="ml-auto py-2">
+              <div className="py-2 shrink-0">
                 <DarkModeToggle />
               </div>
             </div>
           </header>
-          <main className="max-w-6xl mx-auto px-6 py-8">
+          <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
             <Routes>
               <Route path="/" element={<Navigate to="/playground" replace />} />
               <Route path="/playground" element={<PlaygroundPage />} />

@@ -17,10 +17,11 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { Layers, Sparkles, Gauge, DollarSign, Award, Search, Save, RotateCcw } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { PageHeader } from '@/components/page-header'
 
 interface FallbackEntry {
   modelDbId: number
@@ -71,13 +72,11 @@ interface ModalityBlock {
 }
 
 interface TokenUsageData {
-  // Legacy top-level (text-only, backward compat)
   totalBudget: number
   totalUsed: number
   totalDailyBudget?: number
   totalDailyUsed?: number
   models: TokenUsageModelRow[]
-  // New explicit modality blocks
   text?: ModalityBlock
   images?: ModalityBlock
   embeddings?: ModalityBlock
@@ -88,12 +87,9 @@ interface TokenUsageData {
 
 interface BudgetView {
   title: string
-  unit: 'tokens' | 'images' | 'calls'  // controls labels in the bar UI
+  unit: 'tokens' | 'images' | 'calls'
   totalBudget: number
   totalUsed: number
-  // per-model rows; `used` and `budget` are scoped to whichever window this
-  // view shows (monthly or daily). `unlimited` rows have no token quota
-  // (e.g. NVIDIA NIM — RPM-capped only) and render as ∞.
   models: { displayName: string; platform: string; budget: number; used: number; unlimited?: boolean }[]
 }
 
@@ -123,30 +119,24 @@ function TokenUsageBar({ data }: { data: BudgetView }) {
   const remaining = Math.max(0, totalBudget - totalUsed)
   const remainingPct = totalBudget > 0 ? Math.round((remaining / totalBudget) * 100) : 0
 
-  // Scale each model's segment proportionally so the colored portion of the
-  // bar sums to `remaining`; the grey tail represents what's been used.
-  // Per-model remaining = max(budget - used, 0); fall back to old logic
-  // (proportional share of overall remaining) when the row has no usage data.
   const modelsWithWidth = models.map(m => {
     const perModelRemaining = Math.max(0, m.budget - (m.used ?? 0))
     return {
       ...m,
       remainingTokens: perModelRemaining,
-      // Unlimited rows have no finite quota — give them 0 bar width (they
-      // cannot be sized) and the list renders ∞ instead of a number.
       widthPct: m.unlimited ? 0 : (totalBudget > 0 ? (perModelRemaining / totalBudget) * 100 : 0),
     }
   })
   const usedPct = totalBudget > 0 ? (totalUsed / totalBudget) * 100 : 0
 
   return (
-    <section className="rounded-lg border bg-card p-5">
-      <div className="flex items-baseline justify-between mb-3">
-        <h2 className="text-sm font-medium">{title}</h2>
+    <section className="rounded-xl border bg-card/90 p-5 shadow-sm">
+      <div className="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
+        <h2 className="text-sm font-semibold">{title}</h2>
         <span className="text-xs text-muted-foreground tabular-nums">
           Used <span className="text-foreground font-medium">{formatUnit(totalUsed, unit)}</span>
           <span className="mx-1.5">·</span>
-          Remaining <span className="text-foreground font-medium">{formatUnit(remaining, unit)}</span>
+          Remaining <span className="text-teal-300 font-medium">{formatUnit(remaining, unit)}</span>
           <span className="mx-1.5">·</span>
           Total {formatUnit(totalBudget, unit)}
           <span className="mx-1.5">·</span>
@@ -224,12 +214,12 @@ function SortableModelRow({
     <div
       ref={setNodeRef}
       style={style}
-      className={`group flex items-center gap-3 px-4 py-3 bg-card ${isDragging ? 'opacity-50' : ''} ${entry.enabled ? '' : 'opacity-50'}`}
+      className={`group flex items-center gap-3 px-4 py-3 bg-card/90 hover:bg-muted/25 transition-colors ${isDragging ? 'opacity-50 ring-1 ring-teal-500/40' : ''} ${entry.enabled ? '' : 'opacity-50'}`}
     >
       <button
         {...attributes}
         {...listeners}
-        className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-foreground transition-colors"
+        className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-teal-300 transition-colors"
         aria-label="Drag to reorder"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -238,24 +228,24 @@ function SortableModelRow({
           <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
         </svg>
       </button>
-      <span className="text-xs font-mono text-muted-foreground w-5 tabular-nums">{index + 1}</span>
+      <span className="inline-flex items-center justify-center size-6 rounded-md bg-muted/70 text-xs font-mono text-teal-300 tabular-nums">
+        {index + 1}
+      </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-medium text-sm">{entry.displayName}</span>
-          <span className="text-xs text-muted-foreground">{entry.platform}</span>
+          <span className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground">{entry.platform}</span>
           {entry.penalty > 0 && (
-            <span className="text-xs text-amber-600 dark:text-amber-400">
+            <span className="text-xs text-amber-400">
               −{entry.penalty} penalty
             </span>
           )}
         </div>
-        <div className="flex gap-3 mt-0.5 text-xs text-muted-foreground tabular-nums">
+        <div className="flex gap-3 mt-1 text-xs text-muted-foreground tabular-nums flex-wrap">
           <span>Intel #{entry.intelligenceRank}</span>
           <span>Speed #{entry.speedRank}</span>
           {entry.rpmLimit && <span>{entry.rpmLimit} rpm</span>}
           {entry.rpdLimit && <span>{entry.rpdLimit} rpd</span>}
-          {/* Providers with no token quota (NVIDIA NIM — RPM-capped) carry a
-              non-numeric budget label; show ∞ instead of the raw string. */}
           <span>
             {/\d/.test(entry.monthlyTokenBudget)
               ? `${entry.monthlyTokenBudget} tok/mo`
@@ -274,6 +264,7 @@ function SortableModelRow({
 export default function FallbackPage() {
   const queryClient = useQueryClient()
   const [localEntries, setLocalEntries] = useState<FallbackEntry[] | null>(null)
+  const [query, setQuery] = useState('')
 
   const { data: entries = [], isLoading } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
@@ -305,6 +296,14 @@ export default function FallbackPage() {
 
   const allEntries = localEntries ?? entries
   const displayEntries = allEntries.filter(e => e.keyCount > 0)
+  const filteredEntries = query.trim()
+    ? displayEntries.filter(e =>
+        e.displayName.toLowerCase().includes(query.toLowerCase()) ||
+        e.platform.toLowerCase().includes(query.toLowerCase()) ||
+        e.modelId.toLowerCase().includes(query.toLowerCase())
+      )
+    : displayEntries
+  const enabledCount = displayEntries.filter(e => e.enabled).length
   const unconfiguredPlatforms = [...new Set(allEntries.filter(e => e.keyCount === 0).map(e => e.platform))]
 
   const sensors = useSensors(
@@ -347,30 +346,74 @@ export default function FallbackPage() {
   const hasChanges = localEntries !== null
 
   return (
-    <div>
-      <PageHeader
-        title="Fallback chain"
-        description="Drag to reorder. Requests try models top-to-bottom until one succeeds."
-        actions={
-          <>
-            <Button variant="default" size="sm" onClick={() => sortMutation.mutate('quality')} disabled={sortMutation.isPending}>
-              Sort by quality
+    <div className="space-y-6">
+      <div className="rounded-xl border bg-card/80 backdrop-blur-sm p-4 sm:p-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Fallback chain</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-700/40 bg-teal-950/50 px-2.5 py-0.5 text-xs font-medium text-teal-300">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-400" />
+                </span>
+                {enabledCount}/{displayEntries.length} activos
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border bg-background/70 px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+                <Layers className="size-3 text-teal-400" />
+                Orden por prioridad
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Drag to reorder. Requests try models top-to-bottom until one succeeds.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <Button
+              size="sm"
+              onClick={() => sortMutation.mutate('quality')}
+              disabled={sortMutation.isPending}
+              className="bg-teal-700 hover:bg-teal-600 text-white gap-1.5"
+            >
+              <Sparkles className="size-3.5" />
+              Quality
             </Button>
-            <Button variant="outline" size="sm" onClick={() => sortMutation.mutate('intelligence')} disabled={sortMutation.isPending}>
-              Sort by intelligence
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => sortMutation.mutate('intelligence')}
+              disabled={sortMutation.isPending}
+              className="gap-1.5"
+            >
+              <Award className="size-3.5" />
+              Intelligence
             </Button>
-            <Button variant="outline" size="sm" onClick={() => sortMutation.mutate('speed')} disabled={sortMutation.isPending}>
-              Sort by speed
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => sortMutation.mutate('speed')}
+              disabled={sortMutation.isPending}
+              className="gap-1.5"
+            >
+              <Gauge className="size-3.5" />
+              Speed
             </Button>
-            <Button variant="outline" size="sm" onClick={() => sortMutation.mutate('budget')} disabled={sortMutation.isPending}>
-              Sort by budget
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => sortMutation.mutate('budget')}
+              disabled={sortMutation.isPending}
+              className="gap-1.5"
+            >
+              <DollarSign className="size-3.5" />
+              Budget
             </Button>
-          </>
-        }
-      />
+          </div>
+        </div>
+      </div>
 
       <div className="space-y-6">
-        {/* TEXT modality — monthly + daily token budgets */}
         {tokenUsage && tokenUsage.totalBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -407,7 +450,6 @@ export default function FallbackPage() {
           />
         )}
 
-        {/* IMAGE modality — budgets/usage measured in IMAGES (not tokens) */}
         {tokenUsage?.images && tokenUsage.images.totalDailyBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -441,7 +483,6 @@ export default function FallbackPage() {
           />
         )}
 
-        {/* EMBEDDING modality (V30) — budgets/usage measured in CALLS/day */}
         {tokenUsage?.embeddings && tokenUsage.embeddings.totalDailyBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -475,7 +516,6 @@ export default function FallbackPage() {
           />
         )}
 
-        {/* AUDIO_TTS modality (V32) — budgets/usage in CALLS/day */}
         {tokenUsage?.audio_tts && tokenUsage.audio_tts.totalDailyBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -493,7 +533,6 @@ export default function FallbackPage() {
           />
         )}
 
-        {/* AUDIO_STT modality (V21) — budgets/usage in CALLS/day */}
         {tokenUsage?.audio_stt && tokenUsage.audio_stt.totalDailyBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -511,7 +550,6 @@ export default function FallbackPage() {
           />
         )}
 
-        {/* RERANK modality (V34) — Cohere trial 1000/MONTH/key, monthly first */}
         {tokenUsage?.rerank && tokenUsage.rerank.totalBudget > 0 && (
           <TokenUsageBar
             data={{
@@ -548,14 +586,31 @@ export default function FallbackPage() {
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : displayEntries.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-8 text-center">
+          <div className="rounded-xl border border-dashed p-8 text-center bg-card/50">
             <p className="text-sm text-muted-foreground">
-              No models available. Add API keys on the <a href="/keys" className="underline text-foreground">Keys page</a> first.
+              No models available. Add API keys on the <a href="/keys" className="underline text-teal-300">Keys page</a> first.
             </p>
           </div>
         ) : (
           <>
-            <div className="rounded-lg border divide-y overflow-hidden">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="relative">
+                <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Filtrar modelo o proveedor…"
+                  className="h-8 pl-8 w-[240px] text-xs bg-card"
+                />
+              </div>
+              {query && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {filteredEntries.length} coincidencias
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-xl border divide-y overflow-hidden shadow-sm">
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
@@ -565,24 +620,34 @@ export default function FallbackPage() {
                   items={displayEntries.map(e => e.modelDbId)}
                   strategy={verticalListSortingStrategy}
                 >
-                  {displayEntries.map((entry, index) => (
-                    <SortableModelRow
-                      key={entry.modelDbId}
-                      entry={entry}
-                      index={index}
-                      onToggle={handleToggle}
-                    />
-                  ))}
+                  {filteredEntries.map((entry) => {
+                    const realIndex = displayEntries.findIndex(e => e.modelDbId === entry.modelDbId)
+                    return (
+                      <SortableModelRow
+                        key={entry.modelDbId}
+                        entry={entry}
+                        index={realIndex >= 0 ? realIndex : 0}
+                        onToggle={handleToggle}
+                      />
+                    )
+                  })}
                 </SortableContext>
               </DndContext>
             </div>
 
             {hasChanges && (
               <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setLocalEntries(null)}>
+                <Button variant="outline" size="sm" onClick={() => setLocalEntries(null)} className="gap-1.5">
+                  <RotateCcw className="size-3.5" />
                   Discard
                 </Button>
-                <Button size="sm" onClick={handleSave} disabled={saveMutation.isPending}>
+                <Button
+                  size="sm"
+                  onClick={handleSave}
+                  disabled={saveMutation.isPending}
+                  className="bg-teal-700 hover:bg-teal-600 text-white gap-1.5"
+                >
+                  <Save className="size-3.5" />
                   {saveMutation.isPending ? 'Saving…' : 'Save order'}
                 </Button>
               </div>

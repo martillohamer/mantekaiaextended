@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Cpu, Workflow, Clock } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -262,7 +262,6 @@ export default function CommandCenterPage() {
   const [sessionMessagesCount, setSessionMessagesCount] = useState<number>(0);
   const [useCache, setUseCache] = useState<boolean>(true);
 
-  // Estado del constructor de presets personalizados
   const [builderOpen, setBuilderOpen] = useState<boolean>(false);
   const [customTitle, setCustomTitle] = useState<string>("");
   const [customDescription, setCustomDescription] = useState<string>("");
@@ -271,7 +270,6 @@ export default function CommandCenterPage() {
   const [builderError, setBuilderError] = useState<string>("");
   const [savingCustom, setSavingCustom] = useState<boolean>(false);
 
-  // Automatización programada & Webhooks (Fase 8)
   const [scheduleFormOpen, setScheduleFormOpen] = useState<boolean>(false);
   const [schedName, setSchedName] = useState<string>("");
   const [schedPipelineId, setSchedPipelineId] = useState<string>("search-and-synthesize");
@@ -290,7 +288,6 @@ export default function CommandCenterPage() {
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [runningScheduleId, setRunningScheduleId] = useState<string>("");
 
-  // Filtros del historial persistente (Fase 7)
   const [historySearch, setHistorySearch] = useState<string>("");
   const [historyPipelineFilter, setHistoryPipelineFilter] = useState<string>("all");
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>("all");
@@ -981,12 +978,31 @@ export default function CommandCenterPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader
-        title="Command Center · Pipelines, Historial & Exportación"
-        description="Orquestación multimodal SSE, presets personalizados, historial persistente en SQLite y exportación en Markdown/JSON."
-        actions={
-          <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-xs">
+      <div className="rounded-xl border bg-card/80 backdrop-blur-sm p-4 sm:p-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Command Center</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-700/40 bg-teal-950/50 px-2.5 py-0.5 text-xs font-medium text-teal-300">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-400" />
+                </span>
+                SSE en vivo · {allPresets.length} flujos
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border bg-background/70 px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+                <Workflow className="size-3 text-teal-400" />
+                {schedulesList.length} tareas · {historyRuns.length} runs
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Orquestación multimodal SSE, presets personalizados, programación/webhooks, historial en SQLite y exportación.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-background/80 px-3 py-2 text-xs shrink-0">
             <label className="flex items-center gap-1.5">
+              <Clock className="size-3.5 text-teal-400" />
               <span className="text-muted-foreground">Latencia máx (ms):</span>
               <input
                 type="number"
@@ -994,26 +1010,27 @@ export default function CommandCenterPage() {
                 step={500}
                 value={maxLatencyMs}
                 onChange={(e) => setMaxLatencyMs(Math.max(500, Number(e.target.value) || 8000))}
-                className="w-20 rounded border bg-background px-2 py-0.5 text-foreground"
+                className="w-20 rounded border bg-card px-2 py-0.5 text-foreground tabular-nums"
               />
             </label>
             <label className="flex items-center gap-1.5">
+              <Cpu className="size-3.5 text-emerald-400" />
               <span className="text-muted-foreground">Presupuesto (USD):</span>
               <input
                 type="text"
                 value={budgetUsd}
                 onChange={(e) => setBudgetUsd(e.target.value)}
-                className="w-16 rounded border bg-background px-2 py-0.5 text-foreground"
+                className="w-16 rounded border bg-card px-2 py-0.5 text-foreground tabular-nums"
               />
             </label>
           </div>
-        }
-      />
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
               Pipelines Disponibles
             </h2>
             <div className="flex items-center gap-2">
@@ -1022,7 +1039,7 @@ export default function CommandCenterPage() {
                 type="button"
                 size="sm"
                 variant={builderOpen ? "secondary" : "default"}
-                className="h-7 text-xs"
+                className={`h-7 text-xs ${!builderOpen ? "bg-teal-700 hover:bg-teal-600 text-white" : ""}`}
                 onClick={() => {
                   setBuilderOpen((v) => !v);
                   setBuilderError("");
@@ -1034,7 +1051,7 @@ export default function CommandCenterPage() {
           </div>
 
           {builderOpen && (
-            <Card className="border-foreground/40">
+            <Card className="border-teal-700/50 bg-card/95 shadow-sm">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">Nuevo Pipeline Personalizado</CardTitle>
                 <CardDescription className="text-xs">
@@ -1063,7 +1080,7 @@ export default function CommandCenterPage() {
                   <select
                     value={customProfile}
                     onChange={(e) => setCustomProfile(e.target.value as RoutingProfile)}
-                    className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
                   >
                     {ROUTING_PROFILE_OPTIONS.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1091,10 +1108,10 @@ export default function CommandCenterPage() {
                       ))}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/30 p-2 min-h-[40px]">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-background/70 p-2 min-h-[40px]">
                     {customSteps.map((st, idx) => (
                       <span key={`builder-${idx}`} className="inline-flex items-center gap-1">
-                        <Badge variant="default" className="text-[11px] gap-1">
+                        <Badge variant="default" className="text-[11px] gap-1 bg-teal-700 text-white">
                           {STEP_LABELS[st] ?? st}
                           <button
                             type="button"
@@ -1114,13 +1131,14 @@ export default function CommandCenterPage() {
                     ))}
                   </div>
                 </div>
-                {builderError && <p className="text-xs text-destructive">{builderError}</p>}
+                {builderError && <p className="text-xs text-rose-400">{builderError}</p>}
                 <div className="flex justify-end gap-2">
                   <Button
                     type="button"
                     size="sm"
                     disabled={savingCustom}
                     onClick={saveCustomPreset}
+                    className="bg-teal-700 hover:bg-teal-600 text-white"
                   >
                     {savingCustom ? "Guardando..." : "Guardar preset"}
                   </Button>
@@ -1148,17 +1166,17 @@ export default function CommandCenterPage() {
                       setSelectedId(preset.id);
                     }
                   }}
-                  className={`w-full text-left rounded-lg border p-3.5 transition-all cursor-pointer ${
+                  className={`w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
                     isSelected
-                      ? "border-foreground bg-muted/60 shadow-sm"
-                      : "border-border hover:border-foreground/40 bg-card"
+                      ? "border-teal-600/70 bg-teal-950/25 shadow-sm"
+                      : "border-border hover:border-teal-700/40 bg-card/90"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="font-medium text-sm">{preset.title}</span>
                       {preset.isCustom && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-[10px] border-teal-700/50 text-teal-300">
                           Custom
                         </Badge>
                       )}
@@ -1172,7 +1190,7 @@ export default function CommandCenterPage() {
                             e.stopPropagation();
                             removeCustomPreset(preset.id);
                           }}
-                          className="text-xs text-muted-foreground hover:text-destructive px-1"
+                          className="text-xs text-muted-foreground hover:text-rose-400 px-1"
                           title="Eliminar preset personalizado"
                         >
                           ×
@@ -1186,7 +1204,10 @@ export default function CommandCenterPage() {
                   <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
                     {preset.steps.map((step, idx) => (
                       <span key={`${preset.id}-${idx}`} className="inline-flex items-center gap-1">
-                        <Badge variant={isSelected ? "default" : "secondary"} className="text-[11px]">
+                        <Badge
+                          variant={isSelected ? "default" : "secondary"}
+                          className={`text-[11px] ${isSelected ? "bg-teal-700 text-white" : ""}`}
+                        >
                           {STEP_LABELS[step] ?? step}
                         </Badge>
                         {idx < preset.steps.length - 1 && (
@@ -1202,7 +1223,7 @@ export default function CommandCenterPage() {
         </div>
 
         <div className="lg:col-span-7 space-y-4">
-          <Card>
+          <Card className="bg-card/90 shadow-sm">
             <CardHeader className="pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1232,7 +1253,7 @@ export default function CommandCenterPage() {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="rounded-md border bg-muted/25 p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-lg border bg-background/60 p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Switch
                     id="use-session-memory"
@@ -1243,7 +1264,7 @@ export default function CommandCenterPage() {
                     Memoria de sesión
                   </Label>
                   {useSessionMemory && (
-                    <code className="text-[11px] text-muted-foreground bg-background px-1.5 py-0.5 rounded border">
+                    <code className="text-[11px] text-teal-300 bg-card px-1.5 py-0.5 rounded border border-teal-800/40">
                       {sessionId}
                     </code>
                   )}
@@ -1292,16 +1313,16 @@ export default function CommandCenterPage() {
                         key={opt.id}
                         type="button"
                         onClick={() => setRoutingProfile(opt.id)}
-                        className={`rounded-md border px-2.5 py-2 text-left transition-all ${
+                        className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
                           active
-                            ? "border-foreground bg-foreground text-background shadow-sm"
-                            : "border-border bg-background hover:border-foreground/50"
+                            ? "border-teal-600 bg-teal-700 text-white shadow-sm"
+                            : "border-border bg-background/70 hover:border-teal-700/50"
                         }`}
                       >
                         <div className="text-xs font-semibold">{opt.label}</div>
                         <div
                           className={`text-[10px] line-clamp-1 mt-0.5 ${
-                            active ? "text-background/80" : "text-muted-foreground"
+                            active ? "text-teal-100/90" : "text-muted-foreground"
                           }`}
                         >
                           {opt.hint}
@@ -1313,7 +1334,7 @@ export default function CommandCenterPage() {
               </div>
 
               {activePreset.requiresAudio && (
-                <div className="rounded-md border border-dashed p-3 bg-muted/30 space-y-2">
+                <div className="rounded-lg border border-dashed p-3 bg-background/50 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium">Entrada de audio (STT)</span>
                     <div className="flex items-center gap-2">
@@ -1337,7 +1358,7 @@ export default function CommandCenterPage() {
                       ? `Audio listo (${Math.round((audioBase64.length * 3) / 4 / 1024)} KB, ${audioMimeType}).`
                       : "Graba con tu micrófono para probar transcripción real o escribe abajo como respaldo."}
                   </p>
-                  {micError && <p className="text-xs text-destructive">{micError}</p>}
+                  {micError && <p className="text-xs text-rose-400">{micError}</p>}
                 </div>
               )}
 
@@ -1351,6 +1372,7 @@ export default function CommandCenterPage() {
                   value={queryText}
                   onChange={(e) => setQueryText(e.target.value)}
                   placeholder={activePreset.placeholder}
+                  className="bg-background/80"
                 />
               </div>
 
@@ -1367,6 +1389,7 @@ export default function CommandCenterPage() {
                       max={15}
                       value={maxResults}
                       onChange={(e) => setMaxResults(Number(e.target.value) || 6)}
+                      className="bg-background/80 tabular-nums"
                     />
                   </div>
                   <div className="space-y-1">
@@ -1377,7 +1400,7 @@ export default function CommandCenterPage() {
                       id="time-range"
                       value={timeRange}
                       onChange={(e) => setTimeRange(e.target.value)}
-                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      className="flex h-9 w-full rounded-md border border-input bg-background/80 px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <option value="">Cualquier fecha</option>
                       <option value="day">Último día</option>
@@ -1391,12 +1414,13 @@ export default function CommandCenterPage() {
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-xs text-muted-foreground">
-                  SSE: <code>POST /v1/pipelines/run/stream</code>
+                  SSE: <code className="text-teal-300">POST /v1/pipelines/run/stream</code>
                 </span>
                 <Button
                   type="button"
                   disabled={isRunning || (!queryText.trim() && !audioBase64)}
                   onClick={() => executeStreamingPipeline()}
+                  className="bg-teal-700 hover:bg-teal-600 text-white"
                 >
                   {isRunning ? "Transmitiendo etapas SSE..." : "Ejecutar en Streaming"}
                 </Button>
@@ -1405,16 +1429,16 @@ export default function CommandCenterPage() {
           </Card>
 
           {runError && (
-            <Card className="border-destructive">
+            <Card className="border-rose-700/60 bg-rose-950/20">
               <CardContent className="pt-4">
-                <p className="text-sm text-destructive font-medium">Error al ejecutar el pipeline</p>
+                <p className="text-sm text-rose-400 font-medium">Error al ejecutar el pipeline</p>
                 <p className="text-xs text-muted-foreground mt-1">{runError}</p>
               </CardContent>
             </Card>
           )}
 
           {runState && (
-            <Card>
+            <Card className="bg-card/90 shadow-sm">
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1457,11 +1481,12 @@ export default function CommandCenterPage() {
                             ? "secondary"
                             : "destructive"
                       }
+                      className={runState.status === "ok" ? "bg-emerald-700 text-white" : ""}
                     >
                       {runState.status === "running" ? "en progreso..." : runState.status}
                     </Badge>
                     {runState.totalLatencyMs > 0 && (
-                      <Badge variant="outline">{runState.totalLatencyMs} ms</Badge>
+                      <Badge variant="outline" className="tabular-nums">{runState.totalLatencyMs} ms</Badge>
                     )}
                   </div>
                 </div>
@@ -1487,7 +1512,7 @@ export default function CommandCenterPage() {
                   return (
                     <div
                       key={`${stepRes.stepIndex}-${stepRes.step}`}
-                      className="rounded-lg border p-3.5 space-y-2.5 bg-muted/20"
+                      className="rounded-lg border p-3.5 space-y-2.5 bg-background/50"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -1496,7 +1521,7 @@ export default function CommandCenterPage() {
                             {STEP_LABELS[stepRes.step] ?? stepRes.step}
                           </span>
                           {stepRes.cached && (
-                            <Badge variant="default" className="text-[10px]">
+                            <Badge variant="default" className="text-[10px] bg-teal-700 text-white">
                               CACHE HIT
                             </Badge>
                           )}
@@ -1509,7 +1534,7 @@ export default function CommandCenterPage() {
                         </div>
                         <div className="flex items-center gap-2">
                           {stepRes.status !== "running" && (
-                            <span className="text-xs text-muted-foreground">{stepRes.latencyMs} ms</span>
+                            <span className="text-xs text-muted-foreground tabular-nums">{stepRes.latencyMs} ms</span>
                           )}
                           <Badge
                             variant={
@@ -1526,7 +1551,7 @@ export default function CommandCenterPage() {
                       </div>
 
                       {stepRes.error && (
-                        <p className="text-xs text-destructive bg-destructive/10 rounded p-2">
+                        <p className="text-xs text-rose-400 bg-rose-950/30 border border-rose-800/40 rounded p-2">
                           {stepRes.error}
                         </p>
                       )}
@@ -1543,7 +1568,7 @@ export default function CommandCenterPage() {
                                 href={hit.url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="block rounded border bg-background p-2 hover:border-foreground/50 transition-colors"
+                                className="block rounded-lg border bg-card/80 p-2 hover:border-teal-700/60 transition-colors"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-medium line-clamp-1">{hit.title}</span>
@@ -1563,7 +1588,7 @@ export default function CommandCenterPage() {
                       )}
 
                       {textOut && stepRes.step !== "search" && (
-                        <div className="rounded-md bg-background border p-3 text-sm whitespace-pre-wrap leading-relaxed">
+                        <div className="rounded-lg bg-card border p-3 text-sm whitespace-pre-wrap leading-relaxed">
                           {textOut}
                         </div>
                       )}
@@ -1576,7 +1601,7 @@ export default function CommandCenterPage() {
                         <img
                           src={imageUrlOut ?? `data:image/png;base64,${imageOut}`}
                           alt="Resultado visual"
-                          className="rounded-md border max-h-80 object-contain"
+                          className="rounded-lg border max-h-80 object-contain"
                         />
                       )}
                     </div>
@@ -1588,8 +1613,8 @@ export default function CommandCenterPage() {
         </div>
       </div>
 
-      {/* Automatización Programada (Cron / Intervalos) & Webhooks (Fase 8) */}
-      <Card>
+      {/* Automatización Programada (Cron / Intervalos) & Webhooks */}
+      <Card className="bg-card/90 shadow-sm">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1604,6 +1629,7 @@ export default function CommandCenterPage() {
                 type="button"
                 size="sm"
                 variant={scheduleFormOpen ? "secondary" : "default"}
+                className={!scheduleFormOpen ? "bg-teal-700 hover:bg-teal-600 text-white" : ""}
                 onClick={() => {
                   setScheduleFormOpen((v) => !v);
                   setSchedMsg("");
@@ -1616,7 +1642,7 @@ export default function CommandCenterPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {scheduleFormOpen && (
-            <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+            <div className="rounded-lg border bg-background/60 p-4 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs">Nombre de la tarea</Label>
@@ -1693,51 +1719,51 @@ export default function CommandCenterPage() {
                 </div>
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                  <span className="text-[11px] text-zinc-400 mr-1">Recetas rápidas:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSchedName("Radar diario con diff");
-                      setSchedQuery("novedades self-hosting linux searxng");
-                      setSchedProfile("fast");
-                      setSchedOutputFormat("summary");
-                      setSchedOnlyNotifyOnChange(true);
-                      setSchedSaveQuota(true);
-                    }}
-                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
-                  >
-                    Radar diario (diff)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSchedName("Guion exprés de voz");
-                      setSchedQuery("resumen actualidad tecnológica breve");
-                      setSchedProfile("fast");
-                      setSchedOutputFormat("voice_script");
-                      setSchedOnlyNotifyOnChange(false);
-                      setSchedSaveQuota(true);
-                    }}
-                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
-                  >
-                    Guion de voz
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSchedName("Borrador de notas y clips");
-                      setSchedQuery("ideas y tendencias de automatización IA");
-                      setSchedProfile("auto");
-                      setSchedOutputFormat("draft");
-                      setSchedOnlyNotifyOnChange(false);
-                      setSchedSaveQuota(false);
-                    }}
-                    className="text-[11px] px-2 py-0.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition"
-                  >
-                    Borrador estructurado
-                  </button>
-                </div>
-                <Label className="text-xs">Formato de Webhook</Label>
+                    <span className="text-[11px] text-muted-foreground mr-1">Recetas rápidas:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSchedName("Radar diario con diff");
+                        setSchedQuery("novedades self-hosting linux searxng");
+                        setSchedProfile("fast");
+                        setSchedOutputFormat("summary");
+                        setSchedOnlyNotifyOnChange(true);
+                        setSchedSaveQuota(true);
+                      }}
+                      className="text-[11px] px-2 py-0.5 rounded border border-teal-800/40 bg-card hover:bg-muted text-foreground transition"
+                    >
+                      Radar diario (diff)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSchedName("Guion exprés de voz");
+                        setSchedQuery("resumen actualidad tecnológica breve");
+                        setSchedProfile("fast");
+                        setSchedOutputFormat("voice_script");
+                        setSchedOnlyNotifyOnChange(false);
+                        setSchedSaveQuota(true);
+                      }}
+                      className="text-[11px] px-2 py-0.5 rounded border border-teal-800/40 bg-card hover:bg-muted text-foreground transition"
+                    >
+                      Guion de voz
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSchedName("Borrador de notas y clips");
+                        setSchedQuery("ideas y tendencias de automatización IA");
+                        setSchedProfile("auto");
+                        setSchedOutputFormat("draft");
+                        setSchedOnlyNotifyOnChange(false);
+                        setSchedSaveQuota(false);
+                      }}
+                      className="text-[11px] px-2 py-0.5 rounded border border-teal-800/40 bg-card hover:bg-muted text-foreground transition"
+                    >
+                      Borrador estructurado
+                    </button>
+                  </div>
+                  <Label className="text-xs">Formato de Webhook</Label>
                   <select
                     value={schedWebhookType}
                     onChange={(e) => setSchedWebhookType(e.target.value as WebhookTargetType)}
@@ -1820,7 +1846,7 @@ export default function CommandCenterPage() {
               </div>
 
               {schedMsg && (
-                <p className="text-xs font-medium text-muted-foreground bg-background border rounded px-2.5 py-1.5">
+                <p className="text-xs font-medium text-muted-foreground bg-card border rounded px-2.5 py-1.5">
                   {schedMsg}
                 </p>
               )}
@@ -1831,7 +1857,13 @@ export default function CommandCenterPage() {
                     Probar Webhook
                   </Button>
                 )}
-                <Button type="button" size="sm" disabled={savingSchedule} onClick={createNewSchedule}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingSchedule}
+                  onClick={createNewSchedule}
+                  className="bg-teal-700 hover:bg-teal-600 text-white"
+                >
                   {savingSchedule ? "Guardando..." : "Guardar automatización"}
                 </Button>
               </div>
@@ -1876,7 +1908,7 @@ export default function CommandCenterPage() {
                           <span className="text-muted-foreground">Solo historial</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs whitespace-nowrap">
+                      <TableCell className="text-xs whitespace-nowrap tabular-nums">
                         {new Date(sc.nextRunAt).toLocaleString()}
                       </TableCell>
                       <TableCell>
@@ -1888,7 +1920,7 @@ export default function CommandCenterPage() {
                           {sc.lastStatus && (
                             <Badge
                               variant={sc.lastStatus === "ok" ? "default" : "destructive"}
-                              className="text-[10px]"
+                              className={`text-[10px] ${sc.lastStatus === "ok" ? "bg-emerald-700 text-white" : ""}`}
                             >
                               {sc.lastStatus}
                             </Badge>
@@ -1922,7 +1954,7 @@ export default function CommandCenterPage() {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-7 px-1.5 text-xs text-destructive"
+                            className="h-7 px-1.5 text-xs text-rose-400"
                             onClick={() => removeSchedule(sc.id)}
                             title="Eliminar tarea"
                           >
@@ -1939,8 +1971,8 @@ export default function CommandCenterPage() {
         </CardContent>
       </Card>
 
-      {/* Historial Persistente de Ejecuciones (Fase 7) */}
-      <Card>
+      {/* Historial Persistente de Ejecuciones */}
+      <Card className="bg-card/90 shadow-sm">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1973,12 +2005,12 @@ export default function CommandCenterPage() {
               value={historySearch}
               onChange={(e) => setHistorySearch(e.target.value)}
               placeholder="Filtrar por consulta o texto de entrada..."
-              className="h-8 text-xs"
+              className="h-8 text-xs bg-background/80"
             />
             <select
               value={historyPipelineFilter}
               onChange={(e) => setHistoryPipelineFilter(e.target.value)}
-              className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+              className="flex h-8 w-full rounded-md border border-input bg-background/80 px-2.5 text-xs"
             >
               <option value="all">Todos los pipelines</option>
               {allPresets.map((p) => (
@@ -1990,7 +2022,7 @@ export default function CommandCenterPage() {
             <select
               value={historyStatusFilter}
               onChange={(e) => setHistoryStatusFilter(e.target.value)}
-              className="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs"
+              className="flex h-8 w-full rounded-md border border-input bg-background/80 px-2.5 text-xs"
             >
               <option value="all">Todos los estados</option>
               <option value="ok">Completado (ok)</option>
@@ -2020,7 +2052,7 @@ export default function CommandCenterPage() {
                 <TableBody>
                   {historyRuns.map((item) => (
                     <TableRow key={item.id}>
-                      <TableCell className="text-xs whitespace-nowrap">
+                      <TableCell className="text-xs whitespace-nowrap tabular-nums">
                         <div>{new Date(item.createdAt).toLocaleString()}</div>
                         <code className="text-[10px] text-muted-foreground">{item.id}</code>
                       </TableCell>
@@ -2044,12 +2076,12 @@ export default function CommandCenterPage() {
                                 ? "secondary"
                                 : "destructive"
                           }
-                          className="text-[11px]"
+                          className={`text-[11px] ${item.status === "ok" ? "bg-emerald-700 text-white" : ""}`}
                         >
                           {item.status}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-right font-mono text-xs whitespace-nowrap">
+                      <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
                         {item.totalLatencyMs} ms
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
@@ -2097,7 +2129,7 @@ export default function CommandCenterPage() {
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-7 px-1.5 text-xs text-destructive"
+                            className="h-7 px-1.5 text-xs text-rose-400"
                             onClick={() => deleteHistoryRunItem(item.id)}
                             title="Eliminar registro"
                           >
@@ -2114,7 +2146,7 @@ export default function CommandCenterPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="bg-card/90 shadow-sm">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -2126,10 +2158,10 @@ export default function CommandCenterPage() {
             <div className="flex flex-wrap items-center gap-2">
               {cacheStats && (
                 <>
-                  <Badge variant="secondary">
+                  <Badge variant="secondary" className="tabular-nums">
                     Caché: {cacheStats.entries}/{cacheStats.maxEntries} ({cacheStats.hitRate}% hit)
                   </Badge>
-                  <Badge variant="outline">
+                  <Badge variant="outline" className="tabular-nums">
                     SearXNG: {cacheStats.byNamespace.search} · LLM: {cacheStats.byNamespace.llm}
                   </Badge>
                   <Button type="button" variant="outline" size="sm" onClick={clearAllCache}>
@@ -2187,22 +2219,22 @@ export default function CommandCenterPage() {
                           ) : entry.penaltyScore > 0 ? (
                             <Badge variant="secondary">Degradado</Badge>
                           ) : (
-                            <Badge variant="default">Óptimo</Badge>
+                            <Badge variant="default" className="bg-emerald-700 text-white">Óptimo</Badge>
                           )}
                         </TableCell>
-                        <TableCell className="text-right font-mono text-xs">
-                          <span className="text-emerald-600 dark:text-emerald-400">{entry.successes}</span>
+                        <TableCell className="text-right font-mono text-xs tabular-nums">
+                          <span className="text-emerald-400">{entry.successes}</span>
                           {" / "}
-                          <span className={entry.failures > 0 ? "text-destructive" : ""}>{entry.failures}</span>
+                          <span className={entry.failures > 0 ? "text-rose-400" : ""}>{entry.failures}</span>
                         </TableCell>
-                        <TableCell className="text-right font-mono text-xs">{entry.avgLatencyMs} ms</TableCell>
-                        <TableCell className="text-right font-mono text-xs">
+                        <TableCell className="text-right font-mono text-xs tabular-nums">{entry.avgLatencyMs} ms</TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums">
                           {entry.penaltyScore > 0 ? `-${entry.penaltyScore}` : "0"}
                         </TableCell>
                         <TableCell className="text-xs max-w-xs">
                           {entry.lastErrorCategory && entry.consecutiveFailures > 0 ? (
                             <div>
-                              <span className="font-medium text-destructive">
+                              <span className="font-medium text-rose-400">
                                 {ERROR_CATEGORY_LABELS[entry.lastErrorCategory] ?? entry.lastErrorCategory}
                               </span>
                               {entry.lastErrorMessage && (

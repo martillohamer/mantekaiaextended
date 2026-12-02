@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Key, Plus, Copy, Check, Eye, EyeOff, Trash2 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { PageHeader } from '@/components/page-header'
 
 interface ClientKey {
   id: number
@@ -30,7 +30,7 @@ export default function ApiKeysPage() {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [createdKey, setCreatedKey] = useState<CreatedClientKey | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<number | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [revealed, setRevealed] = useState<Record<number, string>>({})
@@ -73,10 +73,10 @@ export default function ApiKeysPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['client-keys'] }),
   })
 
-  function copyToClipboard(value: string) {
+  function copyToClipboard(value: string, tag: string) {
     navigator.clipboard.writeText(value)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    setCopiedId(tag)
+    setTimeout(() => setCopiedId(null), 2000)
   }
 
   async function toggleReveal(id: number) {
@@ -94,7 +94,6 @@ export default function ApiKeysPage() {
     try {
       const res = await apiFetch<{ id: number; key: string }>(`/api/client-keys/${id}/reveal`)
       setRevealed((s) => ({ ...s, [id]: res.key }))
-      // auto-hide after 60s so an unattended panel doesn't leak the key
       setTimeout(() => {
         setRevealed((s) => {
           if (s[id] !== res.key) return s
@@ -107,15 +106,36 @@ export default function ApiKeysPage() {
     }
   }
 
+  const activeCount = (data ?? []).filter(k => k.enabled === 1).length
+
   return (
-    <div>
-      <PageHeader
-        title="API Keys"
-        description="Create one named key per project — the analytics page shows how much each project is burning."
-      />
+    <div className="space-y-6">
+      <div className="rounded-xl border bg-card/80 backdrop-blur-sm p-4 sm:p-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">API Keys</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-700/40 bg-teal-950/50 px-2.5 py-0.5 text-xs font-medium text-teal-300">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-400" />
+                </span>
+                {activeCount} activas
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border bg-background/70 px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+                <Key className="size-3 text-teal-400" />
+                {data?.length ?? 0} registradas
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Create one named key per project — the analytics page shows how much each project is burning.
+            </p>
+          </div>
+        </div>
+      </div>
 
       {/* Create new key */}
-      <div className="rounded-xl border bg-card p-5 mb-6 shadow-sm">
+      <div className="rounded-xl border bg-card/90 p-5 shadow-sm">
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -133,16 +153,21 @@ export default function ApiKeysPage() {
               placeholder="e.g. Cline, EmlakCopilot, MCP"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="mt-1.5"
+              className="mt-1.5 bg-background/80"
               maxLength={80}
             />
           </div>
-          <Button type="submit" disabled={!name.trim() || createKey.isPending}>
+          <Button
+            type="submit"
+            disabled={!name.trim() || createKey.isPending}
+            className="bg-teal-700 hover:bg-teal-600 text-white gap-1.5"
+          >
+            <Plus className="size-4" />
             {createKey.isPending ? 'Creating…' : 'Create'}
           </Button>
         </form>
         {createKey.isError && (
-          <p className="text-sm text-rose-500 mt-3">
+          <p className="text-sm text-rose-400 mt-3">
             {(createKey.error as Error).message}
           </p>
         )}
@@ -150,10 +175,10 @@ export default function ApiKeysPage() {
 
       {/* Plain key reveal — shown ONCE after creation */}
       {createdKey && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-5 mb-6 shadow-sm">
+        <div className="rounded-xl border border-emerald-600/40 bg-emerald-950/30 p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3 mb-3">
             <div>
-              <h3 className="text-sm font-semibold">Key "{createdKey.name}" created</h3>
+              <h3 className="text-sm font-semibold text-emerald-300">Key "{createdKey.name}" created</h3>
               <p className="text-xs text-muted-foreground mt-1">
                 Copy this key now — it will not be shown again.
               </p>
@@ -168,27 +193,29 @@ export default function ApiKeysPage() {
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            <code className="flex-1 font-mono text-xs bg-background border rounded px-3 py-2 break-all">
+            <code className="flex-1 font-mono text-xs bg-background/90 border rounded-lg px-3 py-2 break-all">
               {createdKey.key}
             </code>
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => copyToClipboard(createdKey.key)}
+              onClick={() => copyToClipboard(createdKey.key, 'created')}
+              className="gap-1.5"
             >
-              {copied ? 'Copied ✓' : 'Copy'}
+              {copiedId === 'created' ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+              {copiedId === 'created' ? 'Copied' : 'Copy'}
             </Button>
           </div>
         </div>
       )}
 
       {/* List */}
-      <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
+      <div className="rounded-xl border bg-card/90 shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b bg-muted/30 flex items-center justify-between">
           <span className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
             Existing Keys
           </span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {data?.length ?? 0} keys
           </span>
         </div>
@@ -205,7 +232,7 @@ export default function ApiKeysPage() {
               return (
                 <li
                   key={row.id}
-                  className="px-5 py-4 hover:bg-muted/20 transition-colors"
+                  className="px-5 py-4 hover:bg-muted/25 transition-colors"
                 >
                   <div className="flex items-center gap-4 flex-wrap">
                     <div className="flex-1 min-w-[200px]">
@@ -214,7 +241,7 @@ export default function ApiKeysPage() {
                           <Input
                             value={renameValue}
                             onChange={(e) => setRenameValue(e.target.value)}
-                            className="h-8 text-sm"
+                            className="h-8 text-sm bg-background/80"
                             autoFocus
                             maxLength={80}
                           />
@@ -239,7 +266,8 @@ export default function ApiKeysPage() {
                           </Button>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`size-2 rounded-full ${isEnabled ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                           <span className="text-sm font-medium">{row.name}</span>
                           {isGeneral && (
                             <Badge variant="secondary" className="text-[10px]">
@@ -247,14 +275,14 @@ export default function ApiKeysPage() {
                             </Badge>
                           )}
                           {!isEnabled && (
-                            <Badge variant="outline" className="text-[10px] border-amber-500/50 text-amber-600">
+                            <Badge variant="outline" className="text-[10px] border-amber-500/50 text-amber-400">
                               disabled
                             </Badge>
                           )}
                         </div>
                       )}
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <code className="text-[11px] font-mono text-muted-foreground break-all">
+                      <div className="flex items-center gap-2 mt-1.5">
+                        <code className="text-[11px] font-mono text-muted-foreground break-all bg-background/60 px-2 py-0.5 rounded border">
                           {revealed[row.id] ?? `${row.key_prefix}••••••••••••••••`}
                         </code>
                         <button
@@ -264,34 +292,31 @@ export default function ApiKeysPage() {
                           aria-label={revealed[row.id] ? 'Hide key' : 'Show key'}
                           title={revealed[row.id] ? 'Hide key' : 'Show key'}
                         >
-                          {revealed[row.id] ? (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
-                          ) : (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                          )}
+                          {revealed[row.id] ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                         </button>
                         {revealed[row.id] && (
                           <button
                             type="button"
-                            onClick={() => copyToClipboard(revealed[row.id]!)}
-                            className="text-[10px] text-muted-foreground hover:text-foreground transition-colors shrink-0 px-1.5"
+                            onClick={() => copyToClipboard(revealed[row.id]!, `row-${row.id}`)}
+                            className="inline-flex items-center gap-1 text-[11px] text-teal-300 hover:text-teal-200 transition-colors shrink-0 px-1.5"
                           >
-                            Copy
+                            {copiedId === `row-${row.id}` ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                            {copiedId === `row-${row.id}` ? 'Copied' : 'Copy'}
                           </button>
                         )}
                       </div>
                       {revealError[row.id] && (
-                        <p className="text-[11px] text-amber-600 mt-1">{revealError[row.id]}</p>
+                        <p className="text-[11px] text-amber-400 mt-1">{revealError[row.id]}</p>
                       )}
                     </div>
-                    <div className="text-xs text-muted-foreground min-w-[120px]">
+                    <div className="text-xs text-muted-foreground min-w-[130px] tabular-nums">
                       <div>
-                        <span className="text-muted-foreground/60">created</span>{' '}
-                        <span className="text-foreground/80">{formatDate(row.created_at)}</span>
+                        <span className="text-muted-foreground/70">created</span>{' '}
+                        <span className="text-foreground/85">{formatDate(row.created_at)}</span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground/60">last used</span>{' '}
-                        <span className="text-foreground/80">{formatDate(row.last_used_at)}</span>
+                        <span className="text-muted-foreground/70">last used</span>{' '}
+                        <span className="text-foreground/85">{formatDate(row.last_used_at)}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -322,13 +347,14 @@ export default function ApiKeysPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="text-rose-500 hover:text-rose-600"
+                          className="text-rose-400 hover:text-rose-300 gap-1"
                           onClick={() => {
                             if (confirm(`Delete key "${row.name}"? This cannot be undone.`)) {
                               deleteKey.mutate(row.id)
                             }
                           }}
                         >
+                          <Trash2 className="size-3.5" />
                           Delete
                         </Button>
                       )}
