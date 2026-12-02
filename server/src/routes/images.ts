@@ -55,7 +55,11 @@ imagesRouter.post('/generations', multipartImagesUpload, async (req: Request, re
     const useUrl = parsed.data.response_format === 'url';
     const data = useUrl
       ? result.images.map(b64 => {
+          const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")?.[0]?.trim() || req.protocol;
+          const host = (req.headers["x-forwarded-host"] as string)?.split(",")?.[0]?.trim() || req.get("host");
+          const inferredBase = host ? `${proto}://${host}` : undefined;
           const stored = storeImage(b64, result.mimeType, {
+            publicBase: inferredBase,
             platform: result.routedPlatform,
             modelId: result.routedModel,
           });
@@ -121,7 +125,11 @@ async function handleEdit(req: Request, res: Response, isVariation: boolean) {
     const useUrl = parsed.data.response_format === 'url';
     const data = useUrl
       ? result.images.map(b64 => {
+          const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")?.[0]?.trim() || req.protocol;
+          const host = (req.headers["x-forwarded-host"] as string)?.split(",")?.[0]?.trim() || req.get("host");
+          const inferredBase = host ? `${proto}://${host}` : undefined;
           const stored = storeImage(b64, result.mimeType, {
+            publicBase: inferredBase,
             platform: result.routedPlatform,
             modelId: result.routedModel,
           });
@@ -184,7 +192,11 @@ imagesRouter.post('/outpaint', multipartImagesUpload, async (req: Request, res: 
     const useUrl = parsed.data.response_format === 'url';
     const data = useUrl
       ? result.images.map(b64 => {
+          const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")?.[0]?.trim() || req.protocol;
+          const host = (req.headers["x-forwarded-host"] as string)?.split(",")?.[0]?.trim() || req.get("host");
+          const inferredBase = host ? `${proto}://${host}` : undefined;
           const stored = storeImage(b64, result.mimeType, {
+            publicBase: inferredBase,
             platform: result.routedPlatform,
             modelId: result.routedModel,
           });

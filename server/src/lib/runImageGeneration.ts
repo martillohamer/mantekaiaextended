@@ -276,7 +276,7 @@ export const imageGenerationSchema = z.object({
   style: z.string().optional(),
   enhance: z.boolean().optional(),
   n: z.number().int().min(1).max(4).optional(),
-  size: z.enum(['512x512', '1024x1024', '1024x768', '768x1024']).optional(),
+  size: z.string().regex(/^\d{2,4}x\d{2,4}$/).optional(),
   response_format: z.enum(['b64_json', 'url']).optional(),
   negative_prompt: z.string().max(1000).optional(),
   seed: z.number().int().optional(),

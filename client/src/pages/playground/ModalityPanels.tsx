@@ -112,6 +112,10 @@ async function trimBottomAndDownload(src: string, filename: string, cropBottomRa
 export function ImageGenPanel() {
   const key = useApiKey()
   const [prompt, setPrompt] = useState('')
+  const [aspectRatio, setAspectRatio] = useState('9:16')
+  const [style, setStyle] = useState('viral-tiktok')
+  const [revisedPrompt, setRevisedPrompt] = useState<string | null>(null)
+  const [cacheState, setCacheState] = useState<string | undefined>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [images, setImages] = useState<string[]>([])
@@ -119,15 +123,23 @@ export function ImageGenPanel() {
 
   async function run() {
     if (!prompt.trim() || loading) return
-    setLoading(true); setError(''); setImages([]); setVia(undefined)
+    setLoading(true); setError(''); setImages([]); setVia(undefined); setRevisedPrompt(null); setCacheState(undefined)
     try {
       const res = await fetch(`${apiBase()}/v1/images/generations`, {
         method: 'POST', headers: authHeaders(key),
-        body: JSON.stringify({ prompt: prompt.trim(), n: 1, response_format: 'b64_json' }),
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          aspect_ratio: aspectRatio,
+          style,
+          n: 1,
+          response_format: 'b64_json',
+        }),
       })
       setVia(res.headers.get('X-Routed-Via') ?? undefined)
+      setCacheState(res.headers.get('X-Cache') ?? undefined)
       const data = await res.json()
       if (!res.ok) { setError(data.error?.message ?? `HTTP ${res.status}`); return }
+      setRevisedPrompt(data.data?.[0]?.revised_prompt ?? null)
       const imgs = (data.data ?? [])
         .map((d: any) => d.b64_json ? `data:image/png;base64,${d.b64_json}` : d.url)
         .filter(Boolean)
@@ -138,7 +150,7 @@ export function ImageGenPanel() {
   }
 
   return (
-    <PanelShell title="Image generation" hint="POST /v1/images/generations — text-to-image via the router.">
+    <PanelShell title="Image generation" hint="POST /v1/images/generations — social presets, aspect ratios & LRU cache.">
       <div className="space-y-2">
         <Label className="text-xs">Prompt</Label>
         <textarea
@@ -148,12 +160,49 @@ export function ImageGenPanel() {
           className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring/50"
         />
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label className="text-xs">Aspect Ratio</Label>
+          <select
+            value={aspectRatio}
+            onChange={e => setAspectRatio(e.target.value)}
+            className="w-full rounded-md border bg-background px-2.5 py-1.5 text-xs"
+          >
+            <option value="9:16">9:16 (TikTok / Reels / Shorts)</option>
+            <option value="16:9">16:9 (YouTube Thumbnail)</option>
+            <option value="4:5">4:5 (Instagram / Facebook Feed)</option>
+            <option value="1:1">1:1 (Square)</option>
+            <option value="21:9">21:9 (Cinematic Banner)</option>
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Viral Style</Label>
+          <select
+            value={style}
+            onChange={e => setStyle(e.target.value)}
+            className="w-full rounded-md border bg-background px-2.5 py-1.5 text-xs"
+          >
+            <option value="viral-tiktok">Viral TikTok</option>
+            <option value="youtube-thumbnail">YouTube Thumbnail</option>
+            <option value="instagram-editorial">Instagram Editorial</option>
+            <option value="facebook-viral">Facebook Viral</option>
+            <option value="cinematic">Cinematic</option>
+            <option value="photorealistic">Photorealistic</option>
+          </select>
+        </div>
+      </div>
       <div className="flex items-center gap-3">
         <Button onClick={run} disabled={loading || !prompt.trim()} size="sm">
           {loading ? 'Generating…' : 'Generate'}
         </Button>
         <RoutedBadge via={via} />
+        {cacheState && <span className="text-[11px] font-mono text-muted-foreground">Cache: {cacheState}</span>}
       </div>
+      {revisedPrompt && (
+        <p className="text-[11px] text-muted-foreground rounded-md border bg-muted/40 px-2.5 py-1.5">
+          <strong className="font-medium text-foreground">Revised prompt:</strong> {revisedPrompt}
+        </p>
+      )}
       {error && <ErrorBox msg={error} />}
       {images.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
