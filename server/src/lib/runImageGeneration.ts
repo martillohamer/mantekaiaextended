@@ -1,3 +1,4 @@
+import { decrypt } from "./crypto.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -54,16 +55,29 @@ async function tryDirectCloudImage(
   width: number,
   height: number,
 ): Promise<{ b64: string; platform: string; modelId: string; displayName: string } | null> {
-  const db = getDb();
-  const rows = db
-    .prepare("SELECT platform, api_key FROM api_keys WHERE enabled = 1 AND platform IN ('google', 'zhipu')")
-    .all() as Array<{ platform: string; api_key: string }>;
+  let rows: Array<{ platform: string; encrypted_key: string; iv: string; auth_tag: string }> = [];
+  try {
+    const db = getDb();
+    rows = db
+      .prepare("SELECT platform, encrypted_key, iv, auth_tag FROM api_keys WHERE enabled = 1 AND status != 'invalid' AND platform IN ('google', 'zhipu')")
+      .all() as Array<{ platform: string; encrypted_key: string; iv: string; auth_tag: string }>;
+  } catch {
+    return null;
+  }
 
   for (const row of rows) {
-    if (row.platform === "google" && row.api_key) {
+    let apiKey = "";
+    try {
+      apiKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
+    } catch {
+      continue;
+    }
+    if (!apiKey) continue;
+    const keyObj = { ...row, api_key: apiKey };
+    if (keyObj.platform === "google" && keyObj.api_key) {
       for (const gModel of ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]) {
         try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${encodeURIComponent(row.api_key)}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${encodeURIComponent(keyObj.api_key)}`;
           const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -84,13 +98,13 @@ async function tryDirectCloudImage(
         } catch { /* next */ }
       }
     }
-    if (row.platform === "zhipu" && row.api_key) {
+    if (keyObj.platform === "zhipu" && keyObj.api_key) {
       try {
         const res = await fetch("https://open.bigmodel.cn/api/paas/v4/images/generations", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${row.api_key}`,
+            Authorization: `Bearer ${keyObj.api_key}`,
           },
           body: JSON.stringify({
             model: "cogview-3-flash",
