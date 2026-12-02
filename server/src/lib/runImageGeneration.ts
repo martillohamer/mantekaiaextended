@@ -85,7 +85,7 @@ async function tryDirectCloudImage(
               contents: [{ parts: [{ text: prompt }] }],
               generationConfig: { responseModalities: ["IMAGE", "TEXT"] },
             }),
-            signal: AbortSignal.timeout(45_000),
+            signal: AbortSignal.timeout(15_000),
           });
           if (!res.ok) continue;
           const payload: any = await res.json();
@@ -111,13 +111,13 @@ async function tryDirectCloudImage(
             prompt,
             size: `${width}x${height}`,
           }),
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(15_000),
         });
         if (!res.ok) continue;
         const payload: any = await res.json();
         const url = payload?.data?.[0]?.url;
         if (url) {
-          const imgRes = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+          const imgRes = await fetch(url, { signal: AbortSignal.timeout(12_000) });
           if (imgRes.ok) {
             const rawB64 = Buffer.from(await imgRes.arrayBuffer()).toString("base64");
             const b64 = await normalizePngSize(rawB64, width, height);
