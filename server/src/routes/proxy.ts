@@ -104,6 +104,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   try {
     const result = await runChatCompletion(parsed.data);
     res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
+    res.setHeader('X-Cache', result.cached ? 'HIT' : 'MISS');
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
     res.json(result.response);
   } catch (err: any) {

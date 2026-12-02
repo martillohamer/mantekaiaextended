@@ -19,6 +19,7 @@ import { healthRouter } from './routes/health.js';
 import { settingsRouter } from './routes/settings.js';
 import { modelStatusRouter } from './routes/modelstatus.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { adminAuth } from './middleware/adminAuth.js';
 import { usageRouter } from './routes/usage.js';
 import { pricingRouter } from './routes/pricing.js';
 import pipelinesRouter from './routes/pipelines.js';
@@ -35,7 +36,7 @@ export function createApp() {
   // stay disabled unless someone serves the proxy over HTTPS publicly
   // (which is also not a supported deployment — see README).
   app.use(helmet({ contentSecurityPolicy: false, hsts: false }));
-  app.use(cors());
+  app.use(cors({ exposedHeaders: ['X-Cache', 'X-Routed-Via', 'X-Fallback-Attempts'] }));
   // Batch endpoints accept up to 5MB JSON; vision payloads (base64-inlined
   // images) need ~25MB. Mount the higher limit on those paths before the
   // global 1MB parser so /api/* keeps its tighter cap.
@@ -50,7 +51,8 @@ export function createApp() {
   app.use('/v1/rerank', express.json({ limit: '20mb' }));
   app.use(express.json({ limit: '1mb' }));
 
-  // API routes
+  // API routes (protected by adminAuth)
+  app.use('/api', adminAuth);
   app.use('/api/keys', keysRouter);
   app.use('/api/client-keys', clientKeysRouter);
   app.use('/api/models', modelsRouter);
