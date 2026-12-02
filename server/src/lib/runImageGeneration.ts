@@ -1,3 +1,4 @@
+import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from "./responseCache.js";
 import { decrypt } from "./crypto.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -157,6 +158,7 @@ async function buildGuaranteedFallbackImages(
   start: number,
   attemptsUsed: number,
   lastError: Error | null,
+  revisedPrompt: string | null = null,
 ): Promise<ImageGenerationRunResult> {
   const { width, height } = parseSizeDimensions(size);
   const direct = await tryDirectCloudImage(prompt, width, height);
@@ -182,6 +184,7 @@ async function buildGuaranteedFallbackImages(
       routedPlatform: direct.platform,
       routedModel: direct.modelId,
       routedDisplayName: direct.displayName,
+      revisedPrompt,
       attempts: attemptsUsed + 1,
       latencyMs,
     };
@@ -213,6 +216,7 @@ async function buildGuaranteedFallbackImages(
       routedPlatform: "local",
       routedModel: "ffmpeg-canvas",
       routedDisplayName: "FFmpeg Canvas (Local)",
+      revisedPrompt,
       attempts: attemptsUsed + 1,
       latencyMs,
     };
@@ -224,9 +228,53 @@ async function buildGuaranteedFallbackImages(
 
 // ---- Schema ----
 
+
+const ASPECT_RATIO_TO_SIZE: Record<string, string> = {
+  "9:16": "1024x1792",
+  "4:5": "1024x1280",
+  "1:1": "1024x1024",
+  "16:9": "1792x1024",
+  "21:9": "1792x768",
+};
+
+const VIRAL_STYLE_PROMPTS: Record<string, string> = {
+  "viral-tiktok": "vertical 9:16 scroll-stopping composition, dramatic rim lighting, ultra-crisp focal subject, vibrant neon and cinematic contrast, high-retention social media visual, 8k photorealistic detail",
+  "instagram-editorial": "editorial magazine aesthetic, soft golden-hour volumetric lighting, clean negative space, shallow depth of field, rich filmic color grading, high-fashion composition",
+  "youtube-thumbnail": "high-impact 16:9 thumbnail composition, bold foreground subject separation, intense dramatic backlighting, expressive storytelling atmosphere, crisp clarity, vivid contrast",
+  "youtube-shorts": "dynamic vertical action framing, high-contrast studio lighting, sharp foreground subject, energetic modern visual style",
+  "facebook-viral": "authentic warm storytelling photography, natural golden light, relatable emotional atmosphere, rich natural textures, crisp detail",
+  "cinematic": "anamorphic cinema lens, volumetric atmosphere, dramatic chiaroscuro lighting, film grain, 8k still frame",
+  "photorealistic": "ultra-realistic DSLR photography, 50mm f/1.4 lens, natural lighting, sharp textures, true-to-life colors",
+  "anime": "modern high-budget anime key visual, dynamic lighting, detailed background art, vibrant cel shading",
+  "3d-render": "octane render, unreal engine 5 aesthetic, subsurface scattering, studio global illumination, hyper-detailed materials",
+};
+
+function resolveEffectiveSize(size?: string, aspectRatio?: string): string {
+  if (size && /^\d+x\d+$/.test(size)) return size;
+  if (aspectRatio && ASPECT_RATIO_TO_SIZE[aspectRatio]) return ASPECT_RATIO_TO_SIZE[aspectRatio];
+  return "1024x1024";
+}
+
+function buildViralPrompt(prompt: string, style?: string, enhance?: boolean): { effectivePrompt: string; revisedPrompt: string | null } {
+  const clean = prompt.trim();
+  const preset = style ? VIRAL_STYLE_PROMPTS[style.toLowerCase()] : undefined;
+  if (preset) {
+    const enhanced = `${clean}, ${preset}`;
+    return { effectivePrompt: enhanced, revisedPrompt: enhanced };
+  }
+  if (enhance) {
+    const enhanced = `${clean}, dramatic lighting, crisp high-resolution detail, balanced composition`;
+    return { effectivePrompt: enhanced, revisedPrompt: enhanced };
+  }
+  return { effectivePrompt: clean, revisedPrompt: null };
+}
+
 export const imageGenerationSchema = z.object({
   prompt: z.string().min(1).max(4000),
   model: z.string().optional(),
+  aspect_ratio: z.string().optional(),
+  style: z.string().optional(),
+  enhance: z.boolean().optional(),
   n: z.number().int().min(1).max(4).optional(),
   size: z.enum(['512x512', '1024x1024', '1024x768', '768x1024']).optional(),
   response_format: z.enum(['b64_json', 'url']).optional(),
@@ -245,6 +293,8 @@ export interface ImageGenerationRunResult {
   routedPlatform: string;
   routedModel: string;
   routedDisplayName: string;
+  revisedPrompt?: string | null;
+  cached?: boolean;
   attempts: number;
   latencyMs: number;
 }
@@ -277,6 +327,29 @@ export function resolveImageGenModel(requestedModel: string | undefined): number
 // ---- Core ----
 
 export async function runImageGeneration(parsed: ImageGenerationRequest): Promise<ImageGenerationRunResult> {
+  const effectiveSize = resolveEffectiveSize(parsed.size, parsed.aspect_ratio);
+  const { effectivePrompt, revisedPrompt } = buildViralPrompt(parsed.prompt, parsed.style, parsed.enhance);
+  const normalizedParsed: ImageGenerationRequest = { ...parsed, prompt: effectivePrompt, size: effectiveSize as any };
+  const cacheKey = responseCache.buildKey("llm", {
+    scope: "image",
+    p: effectivePrompt,
+    s: effectiveSize,
+    n: parsed.n ?? 1,
+    q: parsed.quality ?? "standard",
+    m: parsed.model ?? "auto",
+    seed: parsed.seed ?? null,
+    neg: parsed.negative_prompt ?? null,
+  });
+  const cachedHit = responseCache.get<ImageGenerationRunResult>(cacheKey);
+  if (cachedHit) {
+    return { ...cachedHit, cached: true, latencyMs: 1 };
+  }
+  const freshResult = await runImageGenerationUncached(normalizedParsed, revisedPrompt);
+  responseCache.set("llm", cacheKey, { ...freshResult, cached: false }, DEFAULT_LLM_CACHE_TTL_MS);
+  return { ...freshResult, cached: false };
+}
+
+async function runImageGenerationUncached(parsed: ImageGenerationRequest, revisedPrompt: string | null): Promise<ImageGenerationRunResult> {
   const start = Date.now();
   const { prompt, model: requestedModel, n, size, negative_prompt, seed, quality } = parsed;
 
@@ -297,7 +370,7 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
     try {
       route = routeRequest(estimatedNeurons, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, false, false, false, 'image_gen');
     } catch {
-      return buildGuaranteedFallbackImages(prompt, n ?? 1, size, seed, start, attempt, lastError);
+      return buildGuaranteedFallbackImages(prompt, n ?? 1, size, seed, start, attempt, lastError, revisedPrompt);
     }
 
     recordRequest(route.platform, route.modelId, route.keyId);
@@ -339,6 +412,7 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
         routedPlatform: route.platform,
         routedModel: route.modelId,
         routedDisplayName: route.displayName,
+        revisedPrompt,
         attempts: attempt,
         latencyMs: Date.now() - start,
       };
@@ -362,7 +436,8 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
         modality: 'image_gen',
       });
 
-      if (isRetryableError(err)) {
+      const msgLower = String(err?.message ?? "").toLowerCase();
+      if (isRetryableError(err) || msgLower.includes("402") || msgLower.includes("free_limit")) {
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
         skipKeys.add(skipId);
         const reason = classifyError(err.message);
@@ -387,5 +462,5 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
     }
   }
 
-  return buildGuaranteedFallbackImages(prompt, n ?? 1, size, seed, start, MAX_RETRIES, lastError);
+  return buildGuaranteedFallbackImages(prompt, n ?? 1, size, seed, start, MAX_RETRIES, lastError, revisedPrompt);
 }

@@ -49,6 +49,7 @@ imagesRouter.post('/generations', multipartImagesUpload, async (req: Request, re
   try {
     const result = await runImageGeneration(parsed.data);
     res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
+    res.setHeader('X-Cache', result.cached ? 'HIT' : 'MISS');
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
 
     const useUrl = parsed.data.response_format === 'url';
@@ -58,9 +59,9 @@ imagesRouter.post('/generations', multipartImagesUpload, async (req: Request, re
             platform: result.routedPlatform,
             modelId: result.routedModel,
           });
-          return { url: stored.url, revised_prompt: null };
+          return { url: stored.url, revised_prompt: result.revisedPrompt ?? null };
         })
-      : result.images.map(b64 => ({ b64_json: b64, revised_prompt: null }));
+      : result.images.map(b64 => ({ b64_json: b64, revised_prompt: result.revisedPrompt ?? null }));
 
     res.json({
       created: Math.floor(Date.now() / 1000),
