@@ -251,13 +251,26 @@ export function createPipelineSchedule(rawInput: unknown): PipelineScheduleRecor
 
 export function updatePipelineSchedule(
   id: string,
-  patch: { enabled?: boolean; intervalMinutes?: number; cronExpr?: string; webhookUrl?: string }
+  patch: {
+    name?: string;
+    routingProfile?: RoutingProfile;
+    enabled?: boolean;
+    intervalMinutes?: number;
+    cronExpr?: string;
+    webhookUrl?: string;
+    outputFormat?: ScheduleOutputFormat;
+    onlyNotifyOnChange?: boolean;
+    saveQuota?: boolean;
+    telegramChatId?: string;
+  }
 ): PipelineScheduleRecord | null {
   ensureSchedulesTable();
   const existing = getPipelineScheduleById(id);
   if (!existing) return null;
   const db = getDb();
 
+  const name = typeof patch.name === "string" && patch.name.trim() ? patch.name.trim() : existing.name;
+  const routingProfile = patch.routingProfile ? normalizeRoutingProfile(patch.routingProfile) : existing.routingProfile;
   const enabled = typeof patch.enabled === "boolean" ? patch.enabled : existing.enabled;
   const intervalMinutes =
     typeof patch.intervalMinutes === "number" && patch.intervalMinutes >= 1
@@ -267,13 +280,39 @@ export function updatePipelineSchedule(
     typeof patch.cronExpr === "string" ? patch.cronExpr.trim() || undefined : existing.cronExpr;
   const webhookUrl =
     typeof patch.webhookUrl === "string" ? patch.webhookUrl.trim() || undefined : existing.webhookUrl;
-  const nextRunAt = computeNextRunAt(Date.now(), intervalMinutes, cronExpr);
+  const outputFormat = patch.outputFormat ?? existing.outputFormat ?? "summary";
+  const onlyNotifyOnChange =
+    typeof patch.onlyNotifyOnChange === "boolean" ? patch.onlyNotifyOnChange : Boolean(existing.onlyNotifyOnChange);
+  const saveQuota = typeof patch.saveQuota === "boolean" ? patch.saveQuota : Boolean(existing.saveQuota);
+  const telegramChatId =
+    typeof patch.telegramChatId === "string" ? patch.telegramChatId.trim() || undefined : existing.telegramChatId;
+
+  const scheduleChanged =
+    intervalMinutes !== existing.intervalMinutes || cronExpr !== existing.cronExpr;
+  const nextRunAt = scheduleChanged
+    ? computeNextRunAt(Date.now(), intervalMinutes, cronExpr)
+    : existing.nextRunAt;
 
   db.prepare(
     `UPDATE pipeline_schedules
-     SET enabled = ?, interval_minutes = ?, cron_expr = ?, webhook_url = ?, next_run_at = ?
+     SET name = ?, routing_profile = ?, enabled = ?, interval_minutes = ?, cron_expr = ?,
+         webhook_url = ?, output_format = ?, only_notify_on_change = ?, save_quota = ?,
+         telegram_chat_id = ?, next_run_at = ?
      WHERE id = ?`
-  ).run(enabled ? 1 : 0, intervalMinutes, cronExpr ?? null, webhookUrl ?? null, nextRunAt, id);
+  ).run(
+    name,
+    routingProfile,
+    enabled ? 1 : 0,
+    intervalMinutes,
+    cronExpr ?? null,
+    webhookUrl ?? null,
+    outputFormat,
+    onlyNotifyOnChange ? 1 : 0,
+    saveQuota ? 1 : 0,
+    telegramChatId ?? null,
+    nextRunAt,
+    id
+  );
 
   return getPipelineScheduleById(id);
 }

@@ -341,7 +341,8 @@ router.patch("/v1/pipelines/schedules/:id", (req, res) => {
 router.post("/v1/pipelines/schedules/:id/run-now", async (req, res, next) => {
   try {
     const id = String(req.params.id || "").trim();
-    const outcome = await executeScheduleNow(id);
+    const dryRun = Boolean(req.body?.dryRun);
+    const outcome = await executeScheduleNow(id, { dryRun });
     res.json(outcome);
   } catch (err) {
     next(err);
