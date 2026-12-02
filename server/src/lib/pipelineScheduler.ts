@@ -106,6 +106,23 @@ function ensureSchedulesTable(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_pipeline_schedules_next ON pipeline_schedules(enabled, next_run_at);
   `);
+
+  const columns = db.prepare("PRAGMA table_info(pipeline_schedules)").all() as Array<{ name: string }>;
+  const existing = new Set(columns.map((c) => c.name));
+  const migrations: Array<[string, string]> = [
+    ["output_format", 'TEXT NOT NULL DEFAULT "summary"'],
+    ["only_notify_on_change", "INTEGER NOT NULL DEFAULT 0"],
+    ["save_quota", "INTEGER NOT NULL DEFAULT 0"],
+    ["last_summary_hash", "TEXT"],
+    ["webhook_secret", "TEXT"],
+    ["telegram_chat_id", "TEXT"],
+  ];
+
+  for (const [col, ddl] of migrations) {
+    if (!existing.has(col)) {
+      db.exec(`ALTER TABLE pipeline_schedules ADD COLUMN ${col} ${ddl}`);
+    }
+  }
 }
 
 function matchCronField(expr: string, value: number): boolean {
@@ -332,6 +349,16 @@ function extractMainSummaryText(result: PipelineRunResult): string {
     }
     if (Array.isArray(out.choices) && out.choices[0]?.message?.content) {
       return String(out.choices[0].message.content).trim();
+    }
+    const nested = (out.response && typeof out.response === "object" ? out.response : {}) as Record<string, unknown>;
+    if (typeof nested.text === "string" && nested.text.trim()) {
+      return nested.text.trim();
+    }
+    if (typeof nested.content === "string" && nested.content.trim()) {
+      return nested.content.trim();
+    }
+    if (Array.isArray(nested.choices) && (nested.choices[0] as { message?: { content?: unknown } })?.message?.content) {
+      return String((nested.choices[0] as { message: { content: unknown } }).message.content).trim();
     }
   }
   const searchStep = result.results.find((r) => r.step === "search");
