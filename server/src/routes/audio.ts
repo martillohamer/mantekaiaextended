@@ -109,6 +109,7 @@ audioRouter.post('/speech', async (req: Request, res: Response) => {
   try {
     const result = await runAudioSpeech(parsed.data);
     res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
+    res.setHeader('X-Cache', result.cached ? 'HIT' : 'MISS');
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
     res.setHeader('Content-Type', result.mimeType);
     res.setHeader('Content-Length', String(result.audio.length));
