@@ -53,6 +53,7 @@ audioRouter.post('/transcriptions', multipartAudioUpload, async (req: Request, r
   try {
     const result = await runAudioTranscription(parsed.data);
     res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
+    res.setHeader('X-Cache', result.cached ? 'HIT' : 'MISS');
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
 
     if (parsed.data.response_format === 'text') {

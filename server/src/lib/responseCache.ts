@@ -2,7 +2,7 @@ import crypto from "crypto";
 
 export interface CacheEntry<T> {
   key: string;
-  namespace: "search" | "llm" | "tts";
+  namespace: "search" | "llm" | "tts" | "stt";
   value: T;
   createdAt: number;
   expiresAt: number;
@@ -33,7 +33,7 @@ class TtlResponseCache {
     this.maxEntries = maxEntries;
   }
 
-  buildKey(namespace: "search" | "llm" | "tts", payload: unknown): string {
+  buildKey(namespace: "search" | "llm" | "tts" | "stt", payload: unknown): string {
     const raw = JSON.stringify(payload);
     const hash = crypto.createHash("sha256").update(raw).digest("hex").slice(0, 32);
     return `${namespace}:${hash}`;
@@ -57,7 +57,7 @@ class TtlResponseCache {
     return entry.value as T;
   }
 
-  set<T>(namespace: "search" | "llm" | "tts", key: string, value: T, ttlMs: number, now = Date.now()): void {
+  set<T>(namespace: "search" | "llm" | "tts" | "stt", key: string, value: T, ttlMs: number, now = Date.now()): void {
     if (ttlMs <= 0) return;
     if (this.store.has(key)) {
       this.store.delete(key);
@@ -78,7 +78,7 @@ class TtlResponseCache {
     });
   }
 
-  clear(namespace?: "search" | "llm" | "tts"): number {
+  clear(namespace?: "search" | "llm" | "tts" | "stt"): number {
     if (!namespace) {
       const count = this.store.size;
       this.store.clear();
