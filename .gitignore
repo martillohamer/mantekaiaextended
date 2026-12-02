@@ -41,3 +41,4 @@ Thumbs.db
 # Personal deployment scripts kept local
 deploy-pi.sh
 update-hermes.sh
+data/
