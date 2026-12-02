@@ -4,10 +4,10 @@ services:
     image: manteka-freellmapi-extended:latest
     container_name: manteka-freellmapi-extended
     ports:
-      - "127.0.0.1:3005:3001"
+      - "127.0.0.1:3005:3005"
     environment:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in your .env}
-      PORT: "3001"
+      PORT: "3005"
       SEARXNG_URL: ${SEARXNG_URL:-http://searvga_core:8080}
     volumes:
       - ./data:/app/server/data

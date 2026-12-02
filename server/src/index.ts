@@ -14,7 +14,7 @@ import { startBatchRetention } from './services/batchRetention.js';
 import { startImageRetention } from './services/imageStorage.js';
 import { startRequestsRetention } from './services/requestsRetention.js';
 
-const PORT = process.env.PORT ?? 3001;
+const PORT = process.env.PORT ?? 3005;
 
 async function main() {
   initDb();
