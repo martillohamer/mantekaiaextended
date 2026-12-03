@@ -24,7 +24,8 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import ImageEditPanel from './playground/ImageEditPanel'
-import ProductionDirectorPanel from './playground/ProductionDirectorPanel'
+import ProductionDirectorPanel, { type DirectorToVideoPayload } from './playground/ProductionDirectorPanel'
+import type { VideoStudioDraft } from './playground/ModalityPanels'
 import {
   ImageGenPanel,
   TtsPanel,
@@ -116,6 +117,7 @@ export default function PlaygroundPage() {
   const [selectedModel, setSelectedModel] = useState<string>('auto')
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
   const [promotedNotice, setPromotedNotice] = useState<string | null>(null)
+  const [videoDraft, setVideoDraft] = useState<VideoStudioDraft | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -531,8 +533,17 @@ export default function PlaygroundPage() {
           {mode === 'image-gen' && <ImageGenPanel />}
           {mode === 'tts' && <TtsPanel />}
           {mode === 'music' && <MusicStudioPanel />}
-          {mode === 'director' && <ProductionDirectorPanel apiKey={keyData?.apiKey} models={availableModels} />}
-          {mode === 'video' && <VideoStudioPanel />}
+          {mode === 'director' && (
+            <ProductionDirectorPanel
+              apiKey={keyData?.apiKey}
+              models={availableModels}
+              onSendToVideoStudio={(payload: DirectorToVideoPayload) => {
+                setVideoDraft({ ...payload, id: Date.now() })
+                setMode('video')
+              }}
+            />
+          )}
+          {mode === 'video' && <VideoStudioPanel initialDraft={videoDraft} />}
           {mode === 'stt' && <SttPanel />}
           {mode === 'embedding' && <EmbeddingPanel />}
           {mode === 'rerank' && <RerankPanel />}

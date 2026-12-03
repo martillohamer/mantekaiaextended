@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 /**
  * Playground panels for the non-chat / non-image-edit modalities:
  * image generation, text-to-speech, speech-to-text, embeddings, rerank.
@@ -932,9 +933,17 @@ export function MusicStudioPanel() {
 
 
 // ──────────────────────────────────────────────────────────────────────
+export interface VideoStudioDraft {
+  id: number;
+  title?: string;
+  script?: string;
+  aspectRatio?: "16:9" | "9:16" | "1:1";
+  images?: string[];
+}
+
 // Video Studio — POST /v1/video/studio (binary video/mp4 response)
 // ──────────────────────────────────────────────────────────────────────
-export function VideoStudioPanel() {
+export function VideoStudioPanel({ initialDraft }: { initialDraft?: VideoStudioDraft | null }) {
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9')
   const [voice, setVoice] = useState<'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer'>('onyx')
   const [speechRate, setSpeechRate] = useState(1.0)
@@ -952,6 +961,17 @@ export function VideoStudioPanel() {
   const [enableDucking, setEnableDucking] = useState(true)
   const [uploadedImages, setUploadedImages] = useState<string[]>([])
   const [fileNames, setFileNames] = useState<string[]>([])
+
+  useEffect(() => {
+    if (!initialDraft) return
+    if (initialDraft.title) setTitle(initialDraft.title)
+    if (initialDraft.script) setScript(initialDraft.script)
+    if (initialDraft.aspectRatio) setAspectRatio(initialDraft.aspectRatio)
+    if (initialDraft.images && initialDraft.images.length > 0) {
+      setUploadedImages(initialDraft.images.slice(0, 8))
+      setFileNames(initialDraft.images.slice(0, 8).map((_, idx) => `director-scene-${idx + 1}.png`))
+    }
+  }, [initialDraft])
   const [videoUrl, setVideoUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

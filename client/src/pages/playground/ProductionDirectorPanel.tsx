@@ -37,12 +37,20 @@ interface DirectorPlanResult {
   wanExportManifest: Record<string, unknown>
 }
 
+export interface DirectorToVideoPayload {
+  title: string
+  script: string
+  aspectRatio: "16:9" | "9:16" | "1:1"
+  images?: string[]
+}
+
 interface Props {
   apiKey?: string
   models?: Array<{ modelId: string; displayName: string; platform: string }>
+  onSendToVideoStudio?: (payload: DirectorToVideoPayload) => void
 }
 
-export default function ProductionDirectorPanel({ apiKey, models = [] }: Props) {
+export default function ProductionDirectorPanel({ apiKey, models = [], onSendToVideoStudio }: Props) {
   const [topic, setTopic] = useState('')
   const [platform, setPlatform] = useState('tiktok')
   const [style, setStyle] = useState('high-retention-viral')
@@ -267,13 +275,44 @@ export default function ProductionDirectorPanel({ apiKey, models = [] }: Props) 
                 <span className="font-medium text-teal-300 flex items-center gap-1.5">
                   <Eye className="size-3.5" /> Ancla Visual de Continuidad
                 </span>
-                <button
-                  onClick={() => copyText('manifest', JSON.stringify(plan.wanExportManifest, null, 2))}
-                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  {copiedKey === 'manifest' ? <Check className="size-3 text-teal-400" /> : <Copy className="size-3" />}
-                  Copiar JSON Wan2.2
-                </button>
+                <div className="flex items-center gap-3">
+                  {onSendToVideoStudio && (
+                    <button
+                      onClick={() => {
+                        const mappedRatio: "16:9" | "9:16" | "1:1" =
+                          plan.aspectRatio === "9:16"
+                            ? "9:16"
+                            : plan.aspectRatio === "1:1" || plan.aspectRatio === "4:5"
+                              ? "1:1"
+                              : "16:9"
+                        const sceneScript = plan.scenes
+                          .map(s => s.narration)
+                          .filter(Boolean)
+                          .join("\n\n")
+                        const imgs = plan.scenes
+                          .map(s => s.imageUrl)
+                          .filter((u): u is string => Boolean(u))
+                        onSendToVideoStudio({
+                          title: plan.title,
+                          script: sceneScript || plan.fullScript,
+                          aspectRatio: mappedRatio,
+                          images: imgs.length > 0 ? imgs : undefined,
+                        })
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-300 hover:text-teal-200"
+                    >
+                      <Film className="size-3" />
+                      Enviar a Video Studio
+                    </button>
+                  )}
+                  <button
+                    onClick={() => copyText('manifest', JSON.stringify(plan.wanExportManifest, null, 2))}
+                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    {copiedKey === 'manifest' ? <Check className="size-3 text-teal-400" /> : <Copy className="size-3" />}
+                    Copiar JSON Wan2.2
+                  </button>
+                </div>
               </div>
               <p className="text-muted-foreground">{plan.visualAnchor}</p>
             </div>
