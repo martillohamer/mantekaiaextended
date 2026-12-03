@@ -7,6 +7,7 @@ import {
   Volume2,
   Music,
   Film,
+  Clapperboard,
   Mic,
   Binary,
   ArrowUpDown,
@@ -23,6 +24,7 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import ImageEditPanel from './playground/ImageEditPanel'
+import ProductionDirectorPanel from './playground/ProductionDirectorPanel'
 import {
   ImageGenPanel,
   TtsPanel,
@@ -55,7 +57,7 @@ interface ChatMessage {
   }
 }
 
-type Mode = 'chat' | 'image-gen' | 'image-edit' | 'tts' | 'music' | 'video' | 'stt' | 'embedding' | 'rerank'
+type Mode = 'chat' | 'director' | 'image-gen' | 'image-edit' | 'tts' | 'music' | 'video' | 'stt' | 'embedding' | 'rerank'
 
 const MODES: { id: Mode; label: string; icon: typeof MessageSquare }[] = [
   { id: 'chat',       label: 'Chat',         icon: MessageSquare },
@@ -63,6 +65,7 @@ const MODES: { id: Mode; label: string; icon: typeof MessageSquare }[] = [
   { id: 'image-edit', label: 'Edición',      icon: Wand2 },
   { id: 'tts',        label: 'TTS',          icon: Volume2 },
   { id: 'music',      label: 'Música y DJ',  icon: Music },
+  { id: 'director',   label: 'Director Pro', icon: Clapperboard },
   { id: 'video',      label: 'Video Studio', icon: Film },
   { id: 'stt',        label: 'STT',          icon: Mic },
   { id: 'embedding',  label: 'Embedding',    icon: Binary },
@@ -75,6 +78,7 @@ const MODE_HINTS: Record<Mode, string> = {
   'image-edit': 'Edita imágenes con máscara (inpainting) o amplía el lienzo (outpainting).',
   tts: 'Sintetiza locuciones naturales a partir de texto con control de voz y velocidad.',
   music: 'Compón pistas en niveles Amateur, Normal o Pro, reinterpreta MIDI/audio y prepara sets DJ con BPM y Camelot.',
+  director: 'Genera guion, continuidad visual, dirección de cámara/luz, storyboard y manifiesto Wan2.2 para redes y cine.',
   video: 'Ensambla vídeos .mp4 completos (16:9, 9:16, 1:1) con escenas, narración TTS, música con ducking y subtítulos.',
   stt: 'Transcribe archivos de audio con precisión mediante Whisper.',
   embedding: 'Convierte fragmentos de texto en vectores semánticos a través del router.',
@@ -527,6 +531,7 @@ export default function PlaygroundPage() {
           {mode === 'image-gen' && <ImageGenPanel />}
           {mode === 'tts' && <TtsPanel />}
           {mode === 'music' && <MusicStudioPanel />}
+          {mode === 'director' && <ProductionDirectorPanel apiKey={keyData?.apiKey} models={availableModels} />}
           {mode === 'video' && <VideoStudioPanel />}
           {mode === 'stt' && <SttPanel />}
           {mode === 'embedding' && <EmbeddingPanel />}

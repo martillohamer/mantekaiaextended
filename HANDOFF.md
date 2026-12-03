@@ -1,7 +1,38 @@
-# HANDOFF · Manteka IA Extended (`martillohamer/mantekaiaextended`)
+# Handoff: Manteka IA Extended
 
-- **Repo / Ruta:** `martillohamer/mantekaiaextended` en `/home/danny/manteka-freellmapi-extended` (`main`).
-- **Docker:** `manteka-freellmapi-extended` en `http://127.0.0.1:3005` (`3001/tcp`), red `searxng-nextgen-ubuntu_default` (`SEARXNG_URL=http://searvga_core:8080`).
-- **Builds:** Verificados `tsc` en `server/` y `tsc -b && vite build` en `client/`.
-- **Cambios:** Circuit-breaker `404/410` (30m) y `429` (5m) en `realHealth.ts`; `wakeNow()` y `/v1/batches/stream` + `BatchesPage.tsx`; latencia en éxitos, fallback `Predeterminado / Panel` y sonda inicial en `analytics.ts`/`index.ts`; latencia/presupuesto en `CommandCenterPage.tsx` y promoción en `PlaygroundPage.tsx`.
-- **Arranque:** `npm run build --workspace=server && npm run build --workspace=client` y `docker compose up -d --build`.
+## Arquitectura Actual
+
+- **Servidor**: `server/` (Node.js, TypeScript)
+- **Cliente**: `client/` (React, TypeScript)
+- **Compartido**: `shared/` (Tipos y utilidades)
+- **Base de Datos**: SQLite (`/app/server/data/freeapi.db`)
+
+## Regla Crítica de Infraestructura
+
+- **Puerto Exclusivo**: `3005` (interno `3001`) para evitar colisiones con otras instancias.
+
+## Estado de Subsistemas
+
+- **Router LLM**: Multi-proveedor verificado.
+- **Circuit-Breaker**: `RealHealthMonitor` activo.
+- **Pipelines**: Funcionales con soporte para tuberías personalizadas.
+- **Batches SSE**: Operativos con `wakeNow()`.
+- **Studio Multimodal**: Integrado con Director Pro y Wan2.2 Studio.
+- **Director Pro**: Activo (`POST /v1/production/director` + exportación JSON Wan2.2).
+
+## Guía Rápida
+
+```bash
+# Build y despliegue
+npm run build
+docker compose up -d --build
+
+# Verificación API
+curl http://localhost:3005/v1/models
+node -e "fetch('http://localhost:3005/v1/production/director', { method: 'POST' }).then(res => res.json()).then(console.log)"
+```
+
+## Próximos Pasos
+
+- Renderizado de vídeo automatizado conectado al manifiesto Wan2.2.
+- Pruebas de storyboard en lote.

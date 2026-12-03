@@ -1,20 +1,43 @@
-# Manteka IA Extended (`martillohamer/mantekaiaextended`)
+# Manteka IA Extended
 
-Orquestador privado de IA multimodal, búsqueda web con SearXNG, enrutamiento con resiliencia en tiempo real, batches SSE y automatización.
+**Manteka IA Extended** es una suite multimodal de inteligencia artificial diseñada para profesionales de la creación de contenido, ingeniería de élite y producción audiovisual. Combina un proxy unificado para modelos LLM, un motor de enrutamiento inteligente, y un estudio multimodal con herramientas avanzadas como **Director Pro** y **Wan2.2 Studio**.
 
-- **Circuit-Breaker (`RealHealthMonitor`):** Cuarentena inmediata ante `404`/`410` (30 min) y `429` (5 min), penalización exponencial y recuperación automática.
-- **Command Center & Pipelines:** Etapas `search`, `stt`, `llm`, `tts`, `image`, control de latencia máx. y presupuesto, historial en SQLite, exportación Markdown/JSON y Cron/Webhooks.
-- **Playground:** Pruebas multimodales con botón **Promover a pipeline** directo.
-- **Batches + SSE (`/v1/batches/stream`):** Despertar inmediato (`wakeNow()`) y seguimiento en vivo.
-- **Analítica:** Latencia media sobre éxitos, sonda inicial automática y atribución por clave API.
+## Arquitectura
+
+```mermaid
+flowchart TB
+  A[Cliente] --> B[Servidor]
+  B --> C[Router LLM]
+  C --> D[Proveedores LLM]
+  B --> E[Circuit-Breaker]
+  B --> F[Pipelines]
+  B --> G[Batches SSE]
+  B --> H[Studio Multimodal]
+  H --> I[Director Pro]
+  H --> J[Wan2.2 Studio]
+```
+
+## Endpoints Principales
+
+| Endpoint                          | Método | Descripción                          |
+|-----------------------------------|--------|--------------------------------------|
+| `/v1/models`                      | GET    | Listado de modelos disponibles       |
+| `/v1/production/director`         | POST   | Generar manifiesto de producción     |
+| `/v1/pipelines/custom`            | POST   | Crear tuberías personalizadas        |
 
 ## Despliegue
 
-`docker compose up -d --build`
+```bash
+docker compose up -d --build
+```
 
-- Centro de Mando: `http://localhost:3005/command-center`
-- Playground: `http://localhost:3005/playground`
-- OpenAPI 3.1: `http://localhost:3005/v1/openapi.json`
-- SearXNG Privado: `http://localhost:8888`
+## Puntos de Acceso
 
-Créditos: Desarrollado y mantenido por **Danny (`martillohamer`)** sobre la base open-source de MyLLM / SearXNG.
+- **Centro de Mando**: `http://localhost:3005/command-center`
+- **Playground & Director Pro**: `http://localhost:3005/playground`
+- **OpenAPI 3.1**: `http://localhost:3005/v1/openapi.json`
+- **SearXNG Privado**: `http://localhost:8888`
+
+## Créditos
+
+Desarrollado y mantenido por **Danny (`martillohamer`)** sobre la base open-source de **MyLLM / SearXNG**.

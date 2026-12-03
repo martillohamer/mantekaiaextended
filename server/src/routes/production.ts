@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { buildProductionPlan } from "../lib/productionDirector.js";
+import { authenticateClient } from "../lib/clientAuth.js";
 
 const router = Router();
 
@@ -14,9 +15,11 @@ const directorSchema = z.object({
   language: z.enum(["es", "en"]).optional(),
   mode: z.enum(["t2v", "i2v", "s2v", "animate"]).optional(),
   generate_images: z.boolean().optional(),
+  model: z.string().optional(),
 });
 
 router.post("/v1/production/director", async (req: Request, res: Response) => {
+  if (req.headers.authorization && !authenticateClient(req, res)) return;
   const parsed = directorSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -44,6 +47,7 @@ router.post("/v1/production/director", async (req: Request, res: Response) => {
     mode: parsed.data.mode,
     generateImages: parsed.data.generate_images,
     publicBase: inferredBase,
+    model: parsed.data.model,
   });
 
   res.status(200).json({
