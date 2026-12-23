@@ -106,9 +106,18 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   }
 
   try {
-    const result = await runChatCompletion(parsed.data);
+    const raceEnabled = req.get('x-manteka-race')?.toLowerCase() === 'true' && !parsed.data.stream;
+    let raceMeta: { winner: string; elapsedMs: number } | undefined;
+    const result = await runChatCompletion(parsed.data, {
+      race: raceEnabled,
+      onRace: (meta) => { raceMeta = meta; },
+    });
     res.setHeader('X-Routed-Via', `${result.routedPlatform}/${result.routedModel}`);
     res.setHeader('X-Cache', result.cached ? 'HIT' : 'MISS');
+    if (raceMeta) {
+      res.setHeader('X-Race-Winner', raceMeta.winner);
+      res.setHeader('X-Race-Ms', String(raceMeta.elapsedMs));
+    }
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
     res.json(result.response);
   } catch (err: any) {
