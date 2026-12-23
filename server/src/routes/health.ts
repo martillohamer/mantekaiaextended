@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { raceStats } from '../lib/raceStats.js';
 import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
 import { checkKeyHealth, checkAllKeys } from '../services/health.js';
@@ -88,5 +89,12 @@ healthRouter.get("/flight-recorder", (req, res) => {
   res.json({
     stats: getFlightRecorderStats(),
     events: getFlightEvents(limit),
+  });
+});
+
+healthRouter.get('/race', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    race: raceStats.snapshot(),
   });
 });
