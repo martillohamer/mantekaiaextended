@@ -81,3 +81,8 @@ export async function raceWithTtftGuard<T>(
       });
   });
 }
+
+export interface TtftGuardStats { racesTriggered: number; winsPrimary: number; winsSecondary: number; avgSavedMs: number; lastRaceAt: string | null; }
+const _stats = { racesTriggered: 0, winsPrimary: 0, winsSecondary: 0, totalSavedMs: 0, lastRaceAt: null as string | null };
+export function recordTtftRace(winner: "primary" | "secondary", savedMs = 0): void { _stats.racesTriggered += 1; if (winner === "primary") _stats.winsPrimary += 1; else { _stats.winsSecondary += 1; _stats.totalSavedMs += Math.max(0, savedMs); } _stats.lastRaceAt = new Date().toISOString(); }
+export function getTtftGuardStats(): TtftGuardStats { return { racesTriggered: _stats.racesTriggered, winsPrimary: _stats.winsPrimary, winsSecondary: _stats.winsSecondary, avgSavedMs: _stats.winsSecondary > 0 ? Math.round(_stats.totalSavedMs / _stats.winsSecondary) : 0, lastRaceAt: _stats.lastRaceAt }; }
