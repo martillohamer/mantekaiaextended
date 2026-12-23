@@ -68,6 +68,11 @@ describe('raceStats y GET /api/health/race', () => {
             lastTtfbMs: number | null;
             lastAt: number | null;
           };
+          policy: {
+            promoteAfterSuccesses: number;
+            demoteAfterFailures: number;
+            maxTtfbMs: number;
+          };
         };
       };
       expect(body.ok).toBe(true);
@@ -76,6 +81,9 @@ describe('raceStats y GET /api/health/race', () => {
       expect(body.canary.activeProbes.totalActive).toBe(1);
       expect(body.canary.activeProbes.byRoute['groq/llama-3.3-70b']).toBe(1);
       expect(body.canary.outcomes.promotions).toBe(0);
+      expect(body.canary.policy.promoteAfterSuccesses).toBeGreaterThan(0);
+      expect(body.canary.policy.demoteAfterFailures).toBeGreaterThan(0);
+      expect(body.canary.policy.maxTtfbMs).toBeGreaterThan(0);
       releaseProbe();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
