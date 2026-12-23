@@ -1,3 +1,4 @@
+import { RaceTelemetryCard } from "../components/RaceTelemetryCard";
 import { DoomsdayTelemetryPanel, type TtftGuardView, type StreamWatchdogView, type FlightRecorderStatsView } from "../components/DoomsdayTelemetryPanel";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -2191,6 +2192,9 @@ export default function CommandCenterPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <DoomsdayTelemetryPanel ttftGuard={healthQuery.data?.ttftGuard} streamWatchdog={healthQuery.data?.streamWatchdog} flightRecorder={healthQuery.data?.flightRecorder} quota={healthQuery.data?.quota} />
+          <div className="mt-4">
+            <RaceTelemetryCard />
+          </div>
           {realHealthList.length === 0 ? (
             <div className="text-center py-8 text-sm text-muted-foreground border border-dashed rounded-lg">
               Aún no hay telemetría registrada en esta sesión. Ejecuta un pipeline para ver métricas en vivo.
