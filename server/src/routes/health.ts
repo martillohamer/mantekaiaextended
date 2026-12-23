@@ -5,7 +5,7 @@ import { checkKeyHealth, checkAllKeys } from '../services/health.js';
 import { hasProvider } from '../providers/index.js';
 import { realHealthMonitor } from '../services/realHealth.js';
 import { getQuotaSnapshot } from '../services/quotaTracker.js';
-import { getTtftGuardConfig } from '../services/ttftGuard.js';
+import { getTtftGuardConfig, getTtftGuardStats } from '../services/ttftGuard.js';
 
 export const healthRouter = Router();
 
@@ -56,7 +56,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
     })),
     realHealth: realHealthMonitor.getSnapshot(),
     quota: getQuotaSnapshot(),
-    ttftGuard: getTtftGuardConfig(),
+    ttftGuard: { ...getTtftGuardConfig(), stats: getTtftGuardStats() },
   });
 });
 
