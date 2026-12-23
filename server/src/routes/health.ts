@@ -185,3 +185,86 @@ healthRouter.post('/race/reset', (req: Request, res: Response) => {
     },
   });
 });
+
+function escapePromLabel(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"');
+}
+
+healthRouter.get('/race/prometheus', (_req: Request, res: Response) => {
+  const snap = raceStats.snapshot();
+  const lines: string[] = [
+    '# HELP manteka_race_total Total number of executed races.',
+    '# TYPE manteka_race_total counter',
+    `manteka_race_total ${snap.totalRaces}`,
+    '# HELP manteka_race_primary_wins_total Total races won by the primary route.',
+    '# TYPE manteka_race_primary_wins_total counter',
+    `manteka_race_primary_wins_total ${snap.primaryWins}`,
+    '# HELP manteka_race_secondary_wins_total Total races won by the secondary route.',
+    '# TYPE manteka_race_secondary_wins_total counter',
+    `manteka_race_secondary_wins_total ${snap.secondaryWins}`,
+    '# HELP manteka_race_aborted_losers_total Total losing race legs aborted.',
+    '# TYPE manteka_race_aborted_losers_total counter',
+    `manteka_race_aborted_losers_total ${snap.abortedLosers}`,
+  ];
+
+  if (Object.keys(snap.skipsByReason).length > 0) {
+    lines.push('# HELP manteka_race_skips_total Skipped races grouped by reason.');
+    lines.push('# TYPE manteka_race_skips_total counter');
+    for (const [reason, count] of Object.entries(snap.skipsByReason)) {
+      lines.push(`manteka_race_skips_total{reason="${escapePromLabel(reason)}"} ${count}`);
+    }
+  }
+
+  lines.push('# HELP manteka_race_ttfb_ms_count Number of TTFB samples in the sliding window.');
+  lines.push('# TYPE manteka_race_ttfb_ms_count gauge');
+  lines.push(`manteka_race_ttfb_ms_count ${snap.ttfbMs.count}`);
+  for (const [key, value] of [
+    ['last', snap.ttfbMs.lastMs],
+    ['avg', snap.ttfbMs.avgMs],
+    ['p50', snap.ttfbMs.p50Ms],
+    ['p95', snap.ttfbMs.p95Ms],
+  ] as const) {
+    if (value !== null) {
+      lines.push(`# TYPE manteka_race_ttfb_ms_${key} gauge`);
+      lines.push(`manteka_race_ttfb_ms_${key} ${value}`);
+    }
+  }
+
+  lines.push('# HELP manteka_race_adaptive_delay_ms_count Number of adaptive delay samples in the sliding window.');
+  lines.push('# TYPE manteka_race_adaptive_delay_ms_count gauge');
+  lines.push(`manteka_race_adaptive_delay_ms_count ${snap.adaptiveDelayMs.count}`);
+  for (const [key, value] of [
+    ['last', snap.adaptiveDelayMs.lastMs],
+    ['avg', snap.adaptiveDelayMs.avgMs],
+    ['p50', snap.adaptiveDelayMs.p50Ms],
+    ['p95', snap.adaptiveDelayMs.p95Ms],
+  ] as const) {
+    if (value !== null) {
+      lines.push(`# TYPE manteka_race_adaptive_delay_ms_${key} gauge`);
+      lines.push(`manteka_race_adaptive_delay_ms_${key} ${value}`);
+    }
+  }
+
+  const routeEntries = Object.entries(snap.byWinnerRoute);
+  if (routeEntries.length > 0) {
+    lines.push('# HELP manteka_race_route_wins_total Wins grouped by winner route and role.');
+    lines.push('# TYPE manteka_race_route_wins_total counter');
+    lines.push('# HELP manteka_race_route_high_latency_secondary_wins_total High-latency secondary wins grouped by route.');
+    lines.push('# TYPE manteka_race_route_high_latency_secondary_wins_total counter');
+    for (const [route, stats] of routeEntries) {
+      const lbl = escapePromLabel(route);
+      lines.push(`manteka_race_route_wins_total{route="${lbl}",winner="primary"} ${stats.primaryWins}`);
+      lines.push(`manteka_race_route_wins_total{route="${lbl}",winner="secondary"} ${stats.secondaryWins}`);
+      lines.push(`manteka_race_route_high_latency_secondary_wins_total{route="${lbl}"} ${stats.highLatencySecondaryWins}`);
+    }
+  }
+
+  const activeProbes = halfOpenCanary.snapshot();
+  const activeCount = Array.isArray(activeProbes) ? activeProbes.length : Object.keys(activeProbes).length;
+  lines.push('# HELP manteka_race_canary_active_probes Active half-open canary probes.');
+  lines.push('# TYPE manteka_race_canary_active_probes gauge');
+  lines.push(`manteka_race_canary_active_probes ${activeCount}`);
+
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(lines.join('\n') + '\n');
+});

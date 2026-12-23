@@ -257,4 +257,37 @@ describe('raceStats y GET /api/health/race', () => {
       else process.env.RACE_HIGH_LATENCY_MS = prevThreshold;
     }
   });
+
+  it('expone métricas en formato Prometheus en GET /api/health/race/prometheus', async () => {
+    raceStats.reset();
+    raceStats.recordRace({
+      winner: 'secondary',
+      winnerRoute: 'groq/prom-model',
+      ttfbMs: 180,
+      adaptiveDelayMs: 45,
+      abortedCount: 1,
+    });
+    raceStats.recordSkip('cooldown');
+
+    const app = express();
+    app.use('/api/health', healthRouter);
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health/race/prometheus`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/plain');
+      const body = await res.text();
+      expect(body).toContain('manteka_race_secondary_wins_total 1');
+      expect(body).toContain('manteka_race_aborted_losers_total 1');
+      expect(body).toContain('manteka_race_skips_total{reason="cooldown"} 1');
+      expect(body).toContain('manteka_race_adaptive_delay_ms_last 45');
+      expect(body).toContain('manteka_race_route_wins_total{route="groq/prom-model",winner="secondary"} 1');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
 });
