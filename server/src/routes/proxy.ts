@@ -332,7 +332,7 @@ async function handleStreamingCompletion(
           const savedMs = winner === 'secondary' ? Math.max(0, Date.now() - raceStartMs) : 0;
           recordTtftRace(winner, savedMs);
           recordRaceLatency(`${winnerRoute.platform}/${winnerRoute.modelId}`, raced.ttfbMs);
-          recordFlightEvent({ requestId: reqId, type: "ttft_race", platform: winnerRoute.platform, modelId: winnerRoute.modelId, winner, savedMs, thresholdMs: adaptiveThresholdMs });
+          recordFlightEvent({ requestId: reqId, type: "ttft_race", platform: winnerRoute.platform, modelId: winnerRoute.modelId, winner, savedMs });
           if (winner === 'secondary') {
             route = sec;
             recordRequest(route.platform, route.modelId, route.keyId);
