@@ -1,38 +1,28 @@
-# Handoff: Manteka IA Extended
+# HANDOFF - manteka-freellmapi-extended (Latveria Engineering / Doomsday Edition)
 
-## Arquitectura Actual
+- Repositorio: martillohamer/mantekaiaextended
+- Rama base: main (ultimo commit de codigo mergeado: c265d5b, PR #30)
+- Entorno: Docker en 127.0.0.1:3005:3005, SQLite WAL en /app/server/data/freeapi.db
+- Fecha: 23 de diciembre de 2026
 
-- **Servidor**: `server/` (Node.js, TypeScript)
-- **Cliente**: `client/` (React, TypeScript)
-- **Compartido**: `shared/` (Tipos y utilidades)
-- **Base de Datos**: SQLite (`/app/server/data/freeapi.db`)
+## 1. Evolucion
+Proxy/router local compatible con OpenAI (/v1) endurecido para sesiones largas y agentes CLI (OpenCode).
 
-## Regla Crítica de Infraestructura
+## 2. Arquitectura y PRs completados (#22 - #30)
+- Telemetria en runners principales y runPipeline.ts
+- Enrutamiento consciente de cuota (quotaTracker.ts, ratelimit.ts)
+- TTFT Guard y carreras especulativas (ttftGuard.ts)
+- Cooldown y umbrales adaptativos (isInCooldown, getRemainingCooldownMs, getAdaptiveThresholdMs)
+- Watchdog de stream (withIdleStallTimeout)
+- Canarios Half-Open (isHalfOpen, tryAcquireCanary, releaseCanary)
+- Flight Recorder en memoria (flightRecorder.ts), endpoint GET /api/health/flight-recorder y visor en DoomsdayTelemetryPanel.tsx (Command Center)
+- PR #30 (c265d5b): isRetryableError en server/src/lib/runChatCompletion.ts ahora trata 402 y agotamiento de creditos como reintentables en cascada.
 
-- **Puerto Exclusivo**: `3005` (interno `3001`) para evitar colisiones con otras instancias.
+## 3. Verificacion operativa
+- Health check: GET /api/health en el puerto local 3005
+- Caja negra: GET /api/health/flight-recorder?limit=25 con Authorization Bearer
 
-## Estado de Subsistemas
-
-- **Router LLM**: Multi-proveedor verificado.
-- **Circuit-Breaker**: `RealHealthMonitor` activo.
-- **Pipelines**: Funcionales con soporte para tuberías personalizadas.
-- **Batches SSE**: Operativos con `wakeNow()`.
-- **Studio Multimodal**: Integrado con Director Pro y Wan2.2 Studio.
-- **Director Pro**: Activo (`POST /v1/production/director` + exportación JSON Wan2.2).
-
-## Guía Rápida
-
-```bash
-# Build y despliegue
-npm run build
-docker compose up -d --build
-
-# Verificación API
-curl http://localhost:3005/v1/models
-node -e "fetch('http://localhost:3005/v1/production/director', { method: 'POST' }).then(res => res.json()).then(console.log)"
-```
-
-## Próximos Pasos
-
-- Renderizado de vídeo automatizado conectado al manifiesto Wan2.2.
-- Pruebas de storyboard en lote.
+## 4. Pendientes sugeridos
+- Revisar bypass same-origin en server/src/middleware/adminAuth.ts antes de endurecer /api/health/*.
+- Sanitizar campos de detalle en server/src/services/flightRecorder.ts.
+- Reforzar tipado estricto y tests (tsc --noEmit, vitest).
