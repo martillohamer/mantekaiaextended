@@ -259,8 +259,8 @@ healthRouter.get('/race/prometheus', (_req: Request, res: Response) => {
     }
   }
 
-  const activeProbes = halfOpenCanary.snapshot();
-  const activeCount = Array.isArray(activeProbes) ? activeProbes.length : Object.keys(activeProbes).length;
+  const canarySnap = halfOpenCanary.snapshot() as { activeProbes?: { totalActive?: number } };
+  const activeCount = typeof canarySnap?.activeProbes?.totalActive === "number" ? canarySnap.activeProbes.totalActive : 0;
   lines.push('# HELP manteka_race_canary_active_probes Active half-open canary probes.');
   lines.push('# TYPE manteka_race_canary_active_probes gauge');
   lines.push(`manteka_race_canary_active_probes ${activeCount}`);
