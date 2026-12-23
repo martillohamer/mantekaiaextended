@@ -18,7 +18,21 @@ interface RouteWinStats {
   highLatencySecondaryWins: number;
 }
 
+interface RaceStatsPayload {
+  totalRaces: number;
+  primaryWins: number;
+  secondaryWins: number;
+  abortedLosers: number;
+  skipsByReason?: Record<string, number>;
+  ttfbMs: WindowStats;
+  adaptiveDelayMs?: WindowStats;
+  byWinnerRoute?: Record<string, RouteWinStats>;
+  updatedAt: string | null;
+}
+
 interface RaceHealthResponse {
+  ok?: boolean;
+  race?: RaceStatsPayload;
   totalRaces: number;
   primaryWins: number;
   secondaryWins: number;
@@ -46,10 +60,12 @@ export function RaceTelemetryCard() {
   });
 
   const data = raceQuery.data;
-  const totalWins = (data?.primaryWins ?? 0) + (data?.secondaryWins ?? 0);
-  const secondaryPct = totalWins > 0 ? Math.round(((data?.secondaryWins ?? 0) / totalWins) * 100) : 0;
+  const stats = data?.race ?? data;
+  const adaptiveWindow = data?.adaptiveDelayMs ?? stats?.adaptiveDelayMs;
+  const totalWins = (stats?.primaryWins ?? 0) + (stats?.secondaryWins ?? 0);
+  const secondaryPct = totalWins > 0 ? Math.round(((stats?.secondaryWins ?? 0) / totalWins) * 100) : 0;
 
-  const topRoutes = Object.entries(data?.byWinnerRoute ?? {})
+  const topRoutes = Object.entries(stats?.byWinnerRoute ?? {})
     .sort(([, a], [, b]) => {
       if (b.highLatencySecondaryWins !== a.highLatencySecondaryWins) {
         return b.highLatencySecondaryWins - a.highLatencySecondaryWins;
@@ -95,7 +111,7 @@ export function RaceTelemetryCard() {
             Telemetría de Hedging y Carreras
           </h3>
           <p className="text-xs text-zinc-400">
-            GET /api/health/race · {data?.updatedAt ? `Actualizado ${new Date(data.updatedAt).toLocaleTimeString()}` : "Sin carreras aún"}
+            GET /api/health/race · {stats?.updatedAt ? `Actualizado ${new Date(stats.updatedAt).toLocaleTimeString()}` : "Sin carreras aún"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -137,24 +153,24 @@ export function RaceTelemetryCard() {
             {data?.adaptiveDelay?.effectiveMs ?? "—"} ms
           </div>
           <div className="text-[11px] text-zinc-500">
-            p95: {data?.adaptiveDelayMs?.p95Ms ?? "—"} ms
+            p95: {adaptiveWindow?.p95Ms ?? "—"} ms
           </div>
         </div>
 
         <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2.5">
           <div className="text-[11px] text-zinc-400">TTFB (p50 / p95)</div>
           <div className="mt-0.5 text-sm font-bold text-white">
-            {data?.ttfbMs?.p50Ms ?? "—"} / {data?.ttfbMs?.p95Ms ?? "—"} ms
+            {stats?.ttfbMs?.p50Ms ?? "—"} / {stats?.ttfbMs?.p95Ms ?? "—"} ms
           </div>
           <div className="text-[11px] text-zinc-500">
-            muestras: {data?.ttfbMs?.count ?? 0}
+            muestras: {stats?.ttfbMs?.count ?? 0}
           </div>
         </div>
 
         <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2.5">
           <div className="text-[11px] text-zinc-400">Victorias (P / S)</div>
           <div className="mt-0.5 text-sm font-bold text-white">
-            {data?.primaryWins ?? 0} / {data?.secondaryWins ?? 0}
+            {stats?.primaryWins ?? 0} / {stats?.secondaryWins ?? 0}
           </div>
           <div className="text-[11px] text-emerald-400">
             {secondaryPct}% secundario
@@ -164,10 +180,10 @@ export function RaceTelemetryCard() {
         <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2.5">
           <div className="text-[11px] text-zinc-400">Ramas abortadas</div>
           <div className="mt-0.5 text-sm font-bold text-white">
-            {data?.abortedLosers ?? 0}
+            {stats?.abortedLosers ?? 0}
           </div>
           <div className="text-[11px] text-zinc-500">
-            carreras: {data?.totalRaces ?? 0}
+            carreras: {stats?.totalRaces ?? 0}
           </div>
         </div>
       </div>
