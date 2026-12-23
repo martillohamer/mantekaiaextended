@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import express from 'express';
 import http from 'node:http';
-import { raceStats } from '../../lib/raceStats.js';
+import { raceStats, computeAdaptiveRaceDelay } from '../../lib/raceStats.js';
 import { halfOpenCanary } from '../../lib/halfOpenCanary.js';
 import { healthRouter } from '../../routes/health.js';
 
@@ -88,5 +88,11 @@ describe('raceStats y GET /api/health/race', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('ajusta el delay adaptativo según p50Ms y p95Ms', () => {
+    expect(computeAdaptiveRaceDelay({ p50Ms: null, p95Ms: null }, 400)).toBe(400);
+    expect(computeAdaptiveRaceDelay({ p50Ms: 180, p95Ms: 420 }, 400)).toBe(600);
+    expect(computeAdaptiveRaceDelay({ p50Ms: 900, p95Ms: 2400 }, 800)).toBe(100);
   });
 });
