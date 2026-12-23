@@ -34,7 +34,7 @@ describe('imageGenerationSchema', () => {
   });
 
   it('rejects invalid size', () => {
-    expect(imageGenerationSchema.safeParse({ prompt: 'x', size: '2048x2048' as any }).success).toBe(false);
+    expect(imageGenerationSchema.safeParse({ prompt: 'x', size: 'invalid-size' as any }).success).toBe(false);
   });
 
   it('rejects invalid response_format', () => {

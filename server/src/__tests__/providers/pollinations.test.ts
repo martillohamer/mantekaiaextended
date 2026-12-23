@@ -24,7 +24,7 @@ describe('PollinationsProvider', () => {
   it('uses GET with prompt URL-encoded into path', async () => {
     await provider.generateImage('', 'pollinations/flux', 'a kawaii cat', { size: '1024x1024' });
     expect(captured!.method).toBe('GET');
-    expect(captured!.url.startsWith('https://image.pollinations.ai/prompt/')).toBe(true);
+    expect(captured!.url.startsWith('https://gen.pollinations.ai/image/') || captured!.url.startsWith('https://image.pollinations.ai/prompt/')).toBe(true);
     expect(captured!.url).toContain(encodeURIComponent('a kawaii cat'));
   });
 

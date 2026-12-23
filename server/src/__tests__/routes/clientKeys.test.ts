@@ -9,7 +9,7 @@ async function req(app: Express, method: string, path: string, body?: any) {
   const url = `http://127.0.0.1:${addr.port}${path}`;
   const res = await fetch(url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${getUnifiedApiKey()}` },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

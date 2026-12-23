@@ -331,7 +331,7 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
   const effectiveSize = resolveEffectiveSize(parsed.size, parsed.aspect_ratio);
   const { effectivePrompt, revisedPrompt } = buildViralPrompt(parsed.prompt, parsed.style, parsed.enhance);
   const normalizedParsed: ImageGenerationRequest = { ...parsed, prompt: effectivePrompt, size: effectiveSize as any };
-  const cacheKey = responseCache.buildKey("llm", {
+  const cacheKey = responseCache.buildKey("images", {
     scope: "image",
     p: effectivePrompt,
     s: effectiveSize,
@@ -346,7 +346,7 @@ export async function runImageGeneration(parsed: ImageGenerationRequest): Promis
     return { ...cachedHit, cached: true, latencyMs: 1 };
   }
   const freshResult = await runImageGenerationUncached(normalizedParsed, revisedPrompt);
-  responseCache.set("llm", cacheKey, { ...freshResult, cached: false }, DEFAULT_LLM_CACHE_TTL_MS);
+  responseCache.set("images", cacheKey, { ...freshResult, cached: false }, DEFAULT_LLM_CACHE_TTL_MS);
   return { ...freshResult, cached: false };
 }
 

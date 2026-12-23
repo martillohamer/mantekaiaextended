@@ -33,8 +33,8 @@ describe('Admin /api/batches', () => {
     getDb().prepare(`INSERT INTO batch_items (batch_id, position, custom_id, request_body) VALUES (?, 1, 'b', '{}')`).run(id);
   });
 
-  it('GET /api/batches works without Bearer', async () => {
-    const r = await request(app, 'GET', '/api/batches');
+  it('GET /api/batches works with Bearer', async () => {
+    const r = await request(app, 'GET', '/api/batches', undefined, getUnifiedApiKey());
     expect(r.status).toBe(200);
     expect(Array.isArray(r.body.data)).toBe(true);
     expect(r.body.data.length).toBeGreaterThan(0);
@@ -48,9 +48,9 @@ describe('Admin /api/batches', () => {
   });
 
   it('DELETE /api/batches/:id cancels via admin route', async () => {
-    const list = await request(app, 'GET', '/api/batches');
+    const list = await request(app, 'GET', '/api/batches', undefined, getUnifiedApiKey());
     const target = list.body.data[0].id;
-    const del = await request(app, 'DELETE', `/api/batches/${target}`);
+    const del = await request(app, 'DELETE', `/api/batches/${target}`, undefined, getUnifiedApiKey());
     expect(del.status).toBe(200);
     expect(del.body.status).toBe('cancelled');
   });
