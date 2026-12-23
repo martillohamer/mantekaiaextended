@@ -206,4 +206,24 @@ describe('raceStats y GET /api/health/race', () => {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
+
+  it('registra y reinicia la ventana de adaptiveDelayMs en raceStats', () => {
+    raceStats.reset();
+    raceStats.recordRace({ winner: 'primary', ttfbMs: 120, adaptiveDelayMs: 40, abortedCount: 1 });
+    raceStats.recordRace({ winner: 'secondary', ttfbMs: 80, adaptiveDelayMs: 60, abortedCount: 1 });
+    raceStats.recordRace({ winner: 'primary', ttfbMs: 100, adaptiveDelayMs: 100, abortedCount: 0 });
+
+    const snap = raceStats.snapshot();
+    expect(snap.adaptiveDelayMs.count).toBe(3);
+    expect(snap.adaptiveDelayMs.lastMs).toBe(100);
+    expect(snap.adaptiveDelayMs.avgMs).toBe(66.67);
+    expect(snap.adaptiveDelayMs.p50Ms).toBe(60);
+    expect(snap.adaptiveDelayMs.p95Ms).toBe(100);
+
+    raceStats.reset();
+    const afterReset = raceStats.snapshot();
+    expect(afterReset.adaptiveDelayMs.count).toBe(0);
+    expect(afterReset.adaptiveDelayMs.lastMs).toBeNull();
+    expect(afterReset.adaptiveDelayMs.avgMs).toBeNull();
+  });
 });
