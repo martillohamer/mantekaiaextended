@@ -105,6 +105,7 @@ healthRouter.get('/race', (_req: Request, res: Response) => {
       baseMs: fallbackMs,
       effectiveMs: computeAdaptiveRaceDelay(raceSnapshot.ttfbMs, fallbackMs),
     },
+    adaptiveDelayMs: raceSnapshot.adaptiveDelayMs,
     canary: {
       activeProbes: halfOpenCanary.snapshot(),
       outcomes: halfOpenCanary.getOutcomeStats(),
