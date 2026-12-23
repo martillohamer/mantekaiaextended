@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry, realHealthMonitor } from '../services/realHealth.js';
-import { getTtftGuardConfig, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
+import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -268,10 +268,11 @@ async function handleStreamingCompletion(
           const sec = secondaryRoute;
           const secGen = sec.provider.streamChatCompletion(sec.apiKey, messages, sec.modelId, { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs: STREAM_TTFB_TIMEOUT_MS });
           const raceStartMs = Date.now();
+          const adaptiveCfg = { ...ttftCfg, thresholdMs: getAdaptiveThresholdMs(route.platform, route.modelId, ttftCfg.thresholdMs) };
           const raced = await raceWithTtftGuard(
             async () => ({ gen, r: await gen.next(), route }),
             async () => ({ gen: secGen, r: await secGen.next(), route: sec }),
-            ttftCfg,
+            adaptiveCfg,
           );
           activeGen = raced.result.gen;
           firstChunk = raced.result.r;
