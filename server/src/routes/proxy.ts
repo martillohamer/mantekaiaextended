@@ -4,7 +4,7 @@ import { withIdleStallTimeout } from '../services/streamWatchdog.js';
 import { recordFlightEvent } from '../services/flightRecorder.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, recordTtftRace } from '../services/ttftGuard.js';
 import { runStreamingFirstTokenRace } from '../lib/streamingRace.js';
-import { raceStats } from '../lib/raceStats.js';
+import { raceStats, computeAdaptiveRaceDelay } from '../lib/raceStats.js';
 import { halfOpenCanary } from '../lib/halfOpenCanary.js';
 import { recordRaceLatency } from '../lib/hedgeLatency.js';
 import { evaluateHedgeBudget } from '../lib/hedgeBudget.js';
@@ -370,7 +370,7 @@ async function handleStreamingCompletion(
               },
               {
                 id: 'secondary',
-                delayMs: Math.max(0, adaptiveThresholdMs),
+                delayMs: computeAdaptiveRaceDelay(raceStats.snapshot().ttfbMs, adaptiveThresholdMs),
                 start: (signal) => wrapGen(sec, null, signal),
               },
             ],

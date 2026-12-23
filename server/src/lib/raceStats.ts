@@ -107,3 +107,33 @@ class RaceStatsAccumulator {
 }
 
 export const raceStats = new RaceStatsAccumulator();
+
+function readBoundedIntEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+export function computeAdaptiveRaceDelay(
+  snapshot: Pick<RaceStatsSnapshot['ttfbMs'], 'p50Ms' | 'p95Ms'>,
+  fallbackMs: number,
+): number {
+  const base = Math.max(0, fallbackMs);
+  if (snapshot.p95Ms === null || !Number.isFinite(snapshot.p95Ms)) {
+    return base;
+  }
+
+  const minMs = readBoundedIntEnv('RACE_ADAPTIVE_MIN_MS', 0, 0, 5000);
+  const maxMs = readBoundedIntEnv('RACE_ADAPTIVE_MAX_MS', 1500, 100, 10000);
+  const fastP50Ms = readBoundedIntEnv('RACE_ADAPTIVE_FAST_P50_MS', 300, 50, 5000);
+
+  if (snapshot.p50Ms !== null && snapshot.p50Ms < fastP50Ms) {
+    return Math.min(maxMs, Math.max(base, Math.round(base * 1.5)));
+  }
+
+  // Si p95 supera el umbral base, adelantamos el hedging proporcionalmente.
+  const scaled = Math.round(base * (fastP50Ms / Math.max(snapshot.p95Ms, fastP50Ms)));
+  return Math.min(maxMs, Math.max(minMs, scaled));
+}
