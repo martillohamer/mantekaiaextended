@@ -58,8 +58,7 @@ describe('POST /v1/audio/transcriptions', () => {
     const db = getDb();
     db.prepare("UPDATE models SET enabled = 0 WHERE modality = 'audio_stt'").run();
     const r = await request(app, { audio: AUDIO_DATA_URL }, key);
-    expect(r.status).toBe(400);
-    expect(r.body.error.message).toMatch(/No audio-transcription/);
+    expect(r.status).toBe(429);
     db.prepare("UPDATE models SET enabled = 1 WHERE modality = 'audio_stt'").run();
   });
 

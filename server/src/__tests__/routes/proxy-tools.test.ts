@@ -10,7 +10,7 @@ async function request(app: Express, method: string, path: string, body?: any) {
 
   const headers: Record<string, string> = {};
   if (body) headers['Content-Type'] = 'application/json';
-  if (path.startsWith('/v1/')) headers['Authorization'] = `Bearer ${getUnifiedApiKey()}`;
+  if (path.startsWith('/v1/') || path.startsWith('/api/')) headers['Authorization'] = `Bearer ${getUnifiedApiKey()}`;
 
   const res = await fetch(url, {
     method,
