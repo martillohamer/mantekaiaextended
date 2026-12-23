@@ -1,0 +1,83 @@
+import { getQuotaPenalty } from "./quotaTracker.js";
+
+export interface TtftGuardConfig {
+  enabled: boolean;
+  thresholdMs: number;
+  maxQuotaPenalty: number;
+}
+
+export function getTtftGuardConfig(): TtftGuardConfig {
+  const enabled = process.env.TTFT_GUARD_ENABLED !== "false";
+  const thresholdMs = Number(process.env.TTFT_GUARD_MS ?? 2500);
+  const maxQuotaPenalty = Number(process.env.TTFT_GUARD_MAX_QUOTA_PENALTY ?? 200);
+  return {
+    enabled,
+    thresholdMs: Number.isFinite(thresholdMs) && thresholdMs > 0 ? thresholdMs : 2500,
+    maxQuotaPenalty: Number.isFinite(maxQuotaPenalty) ? maxQuotaPenalty : 200,
+  };
+}
+
+export function shouldSpeculateCandidate(
+  platform: string,
+  modelId: string,
+  config = getTtftGuardConfig(),
+): boolean {
+  if (!config.enabled) return false;
+  return getQuotaPenalty(platform, modelId) <= config.maxQuotaPenalty;
+}
+
+export async function raceWithTtftGuard<T>(
+  primary: (signal: AbortSignal) => Promise<T>,
+  secondary: ((signal: AbortSignal) => Promise<T>) | null,
+  config = getTtftGuardConfig(),
+): Promise<{ result: T; winner: "primary" | "secondary"; speculated: boolean }> {
+  const primaryCtrl = new AbortController();
+  const secondaryCtrl = new AbortController();
+
+  if (!config.enabled || !secondary) {
+    const result = await primary(primaryCtrl.signal);
+    return { result, winner: "primary", speculated: false };
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let speculated = false;
+    let pending = 1;
+    let firstErr: unknown = null;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      speculated = true;
+      pending += 1;
+      secondary(secondaryCtrl.signal)
+        .then((result) => {
+          if (settled) return;
+          settled = true;
+          primaryCtrl.abort();
+          resolve({ result, winner: "secondary", speculated: true });
+        })
+        .catch((err) => {
+          if (settled) return;
+          if (!firstErr) firstErr = err;
+          pending -= 1;
+          if (pending === 0) reject(firstErr);
+        });
+    }, config.thresholdMs);
+
+    primary(primaryCtrl.signal)
+      .then((result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (speculated) secondaryCtrl.abort();
+        resolve({ result, winner: "primary", speculated });
+      })
+      .catch((err) => {
+        if (settled) return;
+        clearTimeout(timer);
+        if (!firstErr) firstErr = err;
+        pending -= 1;
+        if (pending === 0) reject(firstErr);
+      });
+  });
+}

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
+import { getTtftGuardConfig, shouldSpeculateCandidate, raceWithTtftGuard } from '../services/ttftGuard.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -250,7 +251,40 @@ async function handleStreamingCompletion(
         try { res.write(': keepalive\n\n'); } catch { /* socket gone */ }
       }, 15000);
 
-      for await (const chunk of gen) {
+      let activeGen = gen;
+      let firstChunk: IteratorResult<any> | null = null;
+      const ttftCfg = getTtftGuardConfig();
+      if (attempt === 0 && ttftCfg.enabled) {
+        let secondaryRoute: RouteResult | null = null;
+        try {
+          const sKeys = new Set(skipKeys); sKeys.add(String(route.keyId));
+          const sModels = new Set(skipModels); sModels.add(route.modelDbId);
+          const cand = routeRequest(estimatedTotal, sKeys, preferredModel, requireVision, requireJsonMode, false, "text", undefined, aliasChain, aliasPlatforms, sModels);
+          if (cand.modelDbId !== route.modelDbId && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
+            secondaryRoute = cand;
+          }
+        } catch { secondaryRoute = null; }
+        if (secondaryRoute) {
+          const sec = secondaryRoute;
+          const secGen = sec.provider.streamChatCompletion(sec.apiKey, messages, sec.modelId, { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs: STREAM_TTFB_TIMEOUT_MS });
+          const raced = await raceWithTtftGuard(
+            async () => ({ gen, r: await gen.next(), route }),
+            async () => ({ gen: secGen, r: await secGen.next(), route: sec }),
+            ttftCfg,
+          );
+          activeGen = raced.result.gen;
+          firstChunk = raced.result.r;
+          if (raced.winner === "secondary") {
+            route = raced.result.route;
+            recordRequest(route.platform, route.modelId, route.keyId);
+          }
+        }
+      }
+      const iter = (async function* () {
+        if (firstChunk && !firstChunk.done) yield firstChunk.value;
+        for await (const c of activeGen) yield c;
+      })();
+      for await (const chunk of iter) {
         if (!streamStarted) {
           flushHeaders();
           streamStarted = true;
