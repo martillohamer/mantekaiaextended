@@ -6,6 +6,7 @@ import { hasProvider } from '../providers/index.js';
 import { realHealthMonitor } from '../services/realHealth.js';
 import { getQuotaSnapshot } from '../services/quotaTracker.js';
 import { getTtftGuardConfig, getTtftGuardStats } from '../services/ttftGuard.js';
+import { getStreamWatchdogStats } from '../services/streamWatchdog.js';
 
 export const healthRouter = Router();
 
@@ -57,6 +58,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
     realHealth: realHealthMonitor.getSnapshot(),
     quota: getQuotaSnapshot(),
     ttftGuard: { ...getTtftGuardConfig(), stats: getTtftGuardStats() },
+    streamWatchdog: getStreamWatchdogStats(),
   });
 });
 
