@@ -20,6 +20,15 @@ export interface RaceStatsSnapshot {
     p50Ms: number | null;
     p95Ms: number | null;
   };
+  byWinnerRoute: Record<
+    string,
+    {
+      total: number;
+      primaryWins: number;
+      secondaryWins: number;
+      highLatencySecondaryWins: number;
+    }
+  >;
   updatedAt: string | null;
 }
 
@@ -32,6 +41,10 @@ class RaceStatsAccumulator {
   private secondaryWins = 0;
   private abortedLosers = 0;
   private readonly skipsByReason = new Map<string, number>();
+  private readonly winsByRoute = new Map<
+    string,
+    { total: number; primaryWins: number; secondaryWins: number; highLatencySecondaryWins: number }
+  >();
   private readonly samples: number[] = [];
   private lastTtfbMs: number | null = null;
   private readonly delaySamples: number[] = [];
@@ -44,6 +57,7 @@ class RaceStatsAccumulator {
 
   recordRace(params: {
     winner: 'primary' | 'secondary' | string;
+    winnerRoute?: string | null;
     ttfbMs?: number | null;
     adaptiveDelayMs?: number | null;
     abortedCount?: number;
@@ -71,6 +85,31 @@ class RaceStatsAccumulator {
         this.delaySamples.shift();
       }
     }
+    if (params.winnerRoute) {
+      const routeKey = params.winnerRoute.trim();
+      if (routeKey) {
+        const entry = this.winsByRoute.get(routeKey) ?? {
+          total: 0,
+          primaryWins: 0,
+          secondaryWins: 0,
+          highLatencySecondaryWins: 0,
+        };
+        entry.total += 1;
+        if (params.winner === 'secondary') {
+          entry.secondaryWins += 1;
+          const highLatencyThreshold = Math.max(
+            0,
+            Number.parseInt(process.env.RACE_HIGH_LATENCY_MS ?? '400', 10) || 400,
+          );
+          if (typeof params.ttfbMs === 'number' && Number.isFinite(params.ttfbMs) && params.ttfbMs >= highLatencyThreshold) {
+            entry.highLatencySecondaryWins += 1;
+          }
+        } else {
+          entry.primaryWins += 1;
+        }
+        this.winsByRoute.set(routeKey, entry);
+      }
+    }
     this.updatedAt = new Date().toISOString();
   }
 
@@ -95,6 +134,10 @@ class RaceStatsAccumulator {
     for (const [k, v] of this.skipsByReason.entries()) {
       skipsObj[k] = v;
     }
+    const routesObj: RaceStatsSnapshot['byWinnerRoute'] = {};
+    for (const [route, stats] of this.winsByRoute.entries()) {
+      routesObj[route] = { ...stats };
+    }
 
     return {
       totalRaces: this.totalRaces,
@@ -118,6 +161,7 @@ class RaceStatsAccumulator {
         p50Ms: this.percentile(sortedDelays, 0.5),
         p95Ms: this.percentile(sortedDelays, 0.95),
       },
+      byWinnerRoute: routesObj,
       updatedAt: this.updatedAt,
     };
   }
@@ -128,6 +172,7 @@ class RaceStatsAccumulator {
     this.secondaryWins = 0;
     this.abortedLosers = 0;
     this.skipsByReason.clear();
+    this.winsByRoute.clear();
     this.samples.length = 0;
     this.lastTtfbMs = null;
     this.delaySamples.length = 0;

@@ -385,8 +385,10 @@ async function handleStreamingCompletion(
           raceWinner = winner;
           raceTtfbMs = raced.ttfbMs;
           const abortedCount = raced.abortedIds?.length ?? 0;
+          const winnerRouteKey = `${winnerRoute.platform}/${winnerRoute.modelId}`;
           raceStats.recordRace({
             winner,
+            winnerRoute: winnerRouteKey,
             ttfbMs: raced.ttfbMs,
             adaptiveDelayMs,
             abortedCount,
@@ -394,7 +396,7 @@ async function handleStreamingCompletion(
           console.info(
             `[Race] ${JSON.stringify({
               winner,
-              winnerRoute: `${winnerRoute.platform}/${winnerRoute.modelId}`,
+              winnerRoute: winnerRouteKey,
               ttfbMs: raced.ttfbMs,
               adaptiveDelayMs,
               abortedCount,
