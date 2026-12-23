@@ -1,5 +1,6 @@
 export interface StreamingRaceCandidate<TChunk> {
   id: string;
+  delayMs?: number;
   start: (signal: AbortSignal) => Promise<AsyncIterable<TChunk>> | AsyncIterable<TChunk>;
 }
 
@@ -9,15 +10,34 @@ export interface StreamingRaceResult<TChunk> {
   firstChunk: TChunk;
   stream: AsyncIterable<TChunk>;
   errors: Array<{ id: string; error: unknown }>;
+  abortedIds: string[];
 }
 
 export interface StreamingRaceOptions {
   maxParallel?: number;
 }
 
+function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
- * Compite varios streams en paralelo y devuelve el primero que emita un chunk útil (TTFB).
- * Aborta inmediatamente a los perdedores y expone el resto del stream ganador sin perder el primer chunk.
+ * Compite varios streams en paralelo (con retardo opcional por candidato) y
+ * devuelve el primero que emita un chunk util (TTFB). Aborta a los perdedores,
+ * limpia timers pendientes y preserva el primer chunk y el resto del stream.
  */
 export async function runStreamingFirstTokenRace<TChunk>(
   candidates: StreamingRaceCandidate<TChunk>[],
@@ -33,11 +53,13 @@ export async function runStreamingFirstTokenRace<TChunk>(
   const startedAt = Date.now();
   const controllers = selected.map(() => new AbortController());
   const errors: Array<{ id: string; error: unknown }> = [];
+  const abortedIds: string[] = [];
   let settled = false;
 
   const abortAllExcept = (winnerIndex: number) => {
     controllers.forEach((ctrl, idx) => {
       if (idx !== winnerIndex && !ctrl.signal.aborted) {
+        abortedIds.push(selected[idx].id);
         ctrl.abort();
       }
     });
@@ -50,29 +72,45 @@ export async function runStreamingFirstTokenRace<TChunk>(
       const controller = controllers[idx];
 
       (async () => {
+        let iterator: AsyncIterator<TChunk> | null = null;
         try {
+          if ((candidate.delayMs ?? 0) > 0) {
+            await waitWithAbort(candidate.delayMs ?? 0, controller.signal);
+          }
+
+          if (controller.signal.aborted || settled) {
+            return;
+          }
+
           const iterable = await candidate.start(controller.signal);
-          const iterator = iterable[Symbol.asyncIterator]();
+          iterator = iterable[Symbol.asyncIterator]();
+
+          if (controller.signal.aborted || settled) {
+            await iterator.return?.().catch(() => undefined);
+            return;
+          }
+
           const first = await iterator.next();
 
           if (first.done) {
             throw new Error(`Stream ${candidate.id} closed before emitting first chunk`);
           }
 
-          if (settled) {
-            await iterator.return?.();
+          if (settled || controller.signal.aborted) {
+            await iterator.return?.().catch(() => undefined);
             return;
           }
 
           settled = true;
           abortAllExcept(idx);
 
+          const activeIterator = iterator;
           const restStream: AsyncIterable<TChunk> = {
             [Symbol.asyncIterator]() {
               return {
-                next: () => iterator.next(),
-                return: iterator.return ? () => iterator.return!() : undefined,
-                throw: iterator.throw ? (err) => iterator.throw!(err) : undefined,
+                next: () => activeIterator.next(),
+                return: activeIterator.return ? () => activeIterator.return!() : undefined,
+                throw: activeIterator.throw ? (err) => activeIterator.throw!(err) : undefined,
               };
             },
           };
@@ -83,9 +121,15 @@ export async function runStreamingFirstTokenRace<TChunk>(
             firstChunk: first.value,
             stream: restStream,
             errors,
+            abortedIds,
           });
         } catch (error) {
-          if (settled) return;
+          if (iterator) {
+            await iterator.return?.().catch(() => undefined);
+          }
+          if (settled || controller.signal.aborted) {
+            return;
+          }
           errors.push({ id: candidate.id, error });
           remaining -= 1;
           if (remaining === 0) {
