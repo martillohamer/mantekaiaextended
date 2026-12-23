@@ -5,6 +5,7 @@ import { recordFlightEvent } from '../services/flightRecorder.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, recordTtftRace } from '../services/ttftGuard.js';
 import { runStreamingFirstTokenRace } from '../lib/streamingRace.js';
 import { raceStats } from '../lib/raceStats.js';
+import { halfOpenCanary } from '../lib/halfOpenCanary.js';
 import { recordRaceLatency } from '../lib/hedgeLatency.js';
 import { evaluateHedgeBudget } from '../lib/hedgeBudget.js';
 import type { Request, Response } from 'express';
@@ -250,6 +251,7 @@ async function handleStreamingCompletion(
     let raceWinner: string | null = null;
     let raceTtfbMs: number | null = null;
     let raceSkipReason: string | null = null;
+    let releaseHalfOpenCanary: (() => void) | null = null;
 
     const flushHeaders = () => {
       if (headersFlushed) return;
@@ -292,7 +294,22 @@ async function handleStreamingCompletion(
           const cand = routeRequest(estimatedTotal, sKeys, preferredModel, requireVision, requireJsonMode, false, "text", undefined, aliasChain, aliasPlatforms, sModels);
           if (
             cand.modelDbId !== route.modelDbId &&
-            !realHealthMonitor.isHalfOpen(cand.platform, cand.modelId) &&
+            (() => {
+              if (!realHealthMonitor.isHalfOpen(cand.platform, cand.modelId)) return true;
+              const canary = halfOpenCanary.evaluate(cand.platform, cand.modelId, {
+                enabled: true,
+                maxConcurrentProbes: 1,
+                sampleRate: 1,
+              });
+              if (!canary.allowed) {
+                const reason = canary.reason ?? 'half_open_busy';
+                raceSkipReason = reason;
+                raceStats.recordSkip(reason);
+                return false;
+              }
+              releaseHalfOpenCanary = halfOpenCanary.acquire(cand.platform, cand.modelId);
+              return true;
+            })() &&
             shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)
           ) {
             const budget = evaluateHedgeBudget({
