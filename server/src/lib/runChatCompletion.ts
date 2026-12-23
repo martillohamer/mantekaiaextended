@@ -752,13 +752,55 @@ export async function runChatCompletion(
         }
         opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged });
         const win = racedValue;
+        const winLatencyMs = Date.now() - start;
+        const winTokens = win.res.usage?.total_tokens ?? 0;
+        recordRequest(win.route.platform, win.route.modelId, win.route.keyId);
+        recordTokens(win.route.platform, win.route.modelId, win.route.keyId, winTokens);
+        recordSuccess(win.route.modelDbId);
+        setStickyModel(messages, win.route.modelDbId);
+        if (!parsed.probe) {
+          logRequest({
+            platform: win.route.platform,
+            modelId: win.route.modelId,
+            status: 'success',
+            inputTokens: win.res.usage?.prompt_tokens ?? 0,
+            outputTokens: win.res.usage?.completion_tokens ?? 0,
+            latencyMs: winLatencyMs,
+            error: null,
+            attempts: racedErrorsCount,
+            hasImage: requireVision,
+            responseFormat: responseFormatType,
+            keyId: win.route.keyId,
+            requestId: reqId,
+          });
+          recordExecutionTelemetry({
+            platform: win.route.platform,
+            modelId: win.route.modelId,
+            success: true,
+            step: 'chat',
+            latencyMs: winLatencyMs,
+          });
+        }
+        if (cacheEligible) {
+          responseCache.set(
+            'llm',
+            llmCacheKey,
+            {
+              response: win.res,
+              routedPlatform: win.route.platform,
+              routedModel: win.route.modelId,
+              routedDisplayName: win.route.displayName,
+            },
+            parsed.cacheTtlMs ?? DEFAULT_LLM_CACHE_TTL_MS,
+          );
+        }
         return {
           response: win.res,
           routedPlatform: win.route.platform,
           routedModel: win.route.modelId,
           routedDisplayName: win.route.displayName,
           attempts: racedErrorsCount,
-          latencyMs: Date.now() - start,
+          latencyMs: winLatencyMs,
           cached: false,
         };
       } catch {
