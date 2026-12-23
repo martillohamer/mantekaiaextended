@@ -1,3 +1,4 @@
+import { recordQuotaHeaders } from '../services/quotaTracker.js';
 import type {
   ChatMessage,
   ChatCompletionResponse,
@@ -225,7 +226,18 @@ export abstract class BaseProvider {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      try {
+        let modelId = "*";
+        if (typeof init.body === "string" && init.body.includes("model")) {
+          const parsed = JSON.parse(init.body);
+          if (typeof parsed?.model === "string") modelId = parsed.model;
+        }
+        recordQuotaHeaders(this.platform, modelId, res.headers);
+      } catch {
+        // never break upstream fetch on telemetry parsing
+      }
+      return res;
     } finally {
       clearTimeout(timeout);
     }

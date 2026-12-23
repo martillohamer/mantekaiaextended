@@ -4,6 +4,7 @@ import { getDb } from '../db/index.js';
 import { checkKeyHealth, checkAllKeys } from '../services/health.js';
 import { hasProvider } from '../providers/index.js';
 import { realHealthMonitor } from '../services/realHealth.js';
+import { getQuotaSnapshot } from '../services/quotaTracker.js';
 
 export const healthRouter = Router();
 
@@ -53,6 +54,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
       lastCheckedAt: k.last_checked_at,
     })),
     realHealth: realHealthMonitor.getSnapshot(),
+    quota: getQuotaSnapshot(),
   });
 });
 
