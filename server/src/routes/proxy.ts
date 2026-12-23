@@ -367,6 +367,13 @@ async function handleStreamingCompletion(
             model: route.modelId,
           },
         };
+        recordFlightEvent({
+          requestId: reqId,
+          type: /stall|timeout/i.test(err?.message ?? '') ? 'stream_stall' : 'mid_stream_error',
+          platform: route.platform,
+          modelId: route.modelId,
+          detail: (err?.message ?? 'mid-stream failure').slice(0, 120),
+        });
         if (!res.writableEnded) {
           try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* socket gone */ }
           try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
@@ -387,6 +394,13 @@ async function handleStreamingCompletion(
           skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
         }
         setCooldown(route.platform, route.modelId, route.keyId, reason);
+        recordFlightEvent({
+          requestId: reqId,
+          type: /stall|timeout/i.test(err?.message ?? '') ? 'stream_stall' : 'cooldown_block',
+          platform: route.platform,
+          modelId: route.modelId,
+          detail: `${reason}: ${(err?.message ?? '').slice(0, 100)}`,
+        });
         recordRateLimitHit(route.modelDbId);
         lastError = err;
         console.log(`[Proxy] ${err.message.slice(0, 60)} from ${route.displayName}, falling back (attempt ${attempt + 1}/${MAX_RETRIES})`);
@@ -403,6 +417,13 @@ async function handleStreamingCompletion(
         continue;
       }
 
+      recordFlightEvent({
+        requestId: reqId,
+        type: 'error',
+        platform: route.platform,
+        modelId: route.modelId,
+        detail: (err?.message ?? 'provider_error').slice(0, 120),
+      });
       endWithError(502, `Provider error (${route.displayName}): ${err.message}`, 'provider_error');
       return;
     }
