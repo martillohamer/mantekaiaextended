@@ -104,3 +104,19 @@ healthRouter.get('/race', (_req: Request, res: Response) => {
     },
   });
 });
+
+healthRouter.post('/race/reset', (_req: Request, res: Response) => {
+  if (typeof (raceStats as { reset?: () => void }).reset === 'function') {
+    (raceStats as { reset: () => void }).reset();
+  }
+  halfOpenCanary.reset();
+  res.json({
+    ok: true,
+    resetAt: Date.now(),
+    canary: {
+      activeProbes: halfOpenCanary.snapshot(),
+      outcomes: halfOpenCanary.getOutcomeStats(),
+      policy: getEnvPromotionPolicy(),
+    },
+  });
+});
