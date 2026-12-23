@@ -1,38 +1,15 @@
-<div align="center">
-<img src="assets/banner-manteka-extended.svg" alt="MANTEKA.EXTENDED" width="100%" />
+# manteka-freellmapi-extended - Doomsday Edition
 
-![Estado](https://img.shields.io/badge/ESTADO-OPERATIVO-00E676?style=for-the-badge&labelColor=050806)
-![Puerto](https://img.shields.io/badge/PUERTO-3005-00A846?style=for-the-badge&labelColor=050806)
-![Tema](https://img.shields.io/badge/TEMA-DOOMSDAY_%2300E676-00C853?style=for-the-badge&labelColor=050806)
-![Idioma](https://img.shields.io/badge/ESPA%C3%91OL-100%25-00E676?style=for-the-badge&labelColor=050806)
-</div>
+Plataforma local de enrutamiento y orquestacion LLM compatible con OpenAI (/v1) bajo Latveria Engineering / Doomsday Edition, con fallback en cascada, telemetria en tiempo real y SQLite (WAL).
 
-## Características clave
+## Caracteristicas principales
+- Enrutamiento resiliente: cascade fallback, cooldowns en SQLite y tratamiento reintentable de 402/creditos (PR #30).
+- Control de latencia: TTFT Guard, carreras especulativas y umbrales adaptativos.
+- Proteccion de streams: watchdog de inactividad y sondas Half-Open.
+- Observabilidad en vivo: Flight Recorder en memoria y panel Latveria // TTFT Guard Telemetry en Command Center.
 
-| Módulo | Especificación | Estado |
-| :--- | :--- | :---: |
-| Identidad | Obsidiana `#050806` + Doom Green `#00E676` | Operativo |
-| Puerto | Unificado en `127.0.0.1:3005` | Operativo |
-| Telemetría | 7 runners core + `runPipeline.ts` + `chat_stream_mid_error` | Verificado |
-| Persistencia | SQLite `freeapi.db` en WAL (`/app/server/data`) | Operativo |
-```
+## Arranque rapido (Docker)
+docker compose up -d --build --force-recreate
 
-```
-
-## Despliegue
-
-`docker compose up -d --build --force-recreate` y `curl -sS http://127.0.0.1:3005/api/health`
-
-## Roadmap
-
-- Quota-Aware Routing
-- TTFT Guard / Speculative Racing
-- Auto-Prompt Adapter
-- Cache Semantica
-- Cockpit SSE en vivo
-
-## TTFT Guard & Doomsday Telemetry (Doomsday Edition)
-
-- **Speculative Racing (`server/src/services/ttftGuard.ts`):** compite en el primer chunk SSE (`attempt === 0`) cuando el candidato cumple filtros de cuota y umbral (`thresholdMs: 2500`, `maxQuotaPenalty: 200`).
-- **Telemetría en `/api/health`:** expone `ttftGuard.stats` (`racesTriggered`, `winsPrimary`, `winsSecondary`, `avgSavedMs`, `lastRaceAt`).
-- **Panel UI (`client/src/components/DoomsdayTelemetryPanel.tsx`):** montado en `CommandCenterPage.tsx` con estética obsidiana `#050806` y acento Doom Green `#00E676`.
+## Documentacion de traspaso
+Consulta HANDOFF.md para el contexto completo de arquitectura, historial de PRs y verificacion.
