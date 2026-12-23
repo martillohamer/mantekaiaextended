@@ -17,6 +17,8 @@
 | Persistencia | SQLite `freeapi.db` en WAL (`/app/server/data`) | Operativo |
 ```
 
+```
+
 ## Despliegue
 
 `docker compose up -d --build --force-recreate` y `curl -sS http://127.0.0.1:3005/api/health`
@@ -28,3 +30,9 @@
 - Auto-Prompt Adapter
 - Cache Semantica
 - Cockpit SSE en vivo
+
+## TTFT Guard & Doomsday Telemetry (Doomsday Edition)
+
+- **Speculative Racing (`server/src/services/ttftGuard.ts`):** compite en el primer chunk SSE (`attempt === 0`) cuando el candidato cumple filtros de cuota y umbral (`thresholdMs: 2500`, `maxQuotaPenalty: 200`).
+- **Telemetría en `/api/health`:** expone `ttftGuard.stats` (`racesTriggered`, `winsPrimary`, `winsSecondary`, `avgSavedMs`, `lastRaceAt`).
+- **Panel UI (`client/src/components/DoomsdayTelemetryPanel.tsx`):** montado en `CommandCenterPage.tsx` con estética obsidiana `#050806` y acento Doom Green `#00E676`.
