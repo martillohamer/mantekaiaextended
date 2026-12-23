@@ -34,6 +34,7 @@
  */
 import type Database from 'better-sqlite3';
 import { realHealthMonitor } from '../services/realHealth.js';
+import { getQuotaPenalty } from '../services/quotaTracker.js';
 
 export interface ScoredModel {
   modelDbId: number;
@@ -319,7 +320,8 @@ export function applyQualityOrder(db: Database.Database): void {
     const verifiedBoost = VERIFIED_HEALTHY_PROMOTE.get(r.modelId) ?? 0;
     const brokenPlatform = r.platform === 'github' ? BROKEN_PLATFORM_PENALTY : 0;
     const liveHealingPenalty = realHealthMonitor.getPenalty(r.platform, r.modelId);
-    r.score = qualityScore(r) + health + lat + uncertainty + verifiedBoost + brokenPlatform + liveHealingPenalty;
+    const quotaPenalty = getQuotaPenalty(r.platform, r.modelId);
+    r.score = qualityScore(r) + health + lat + uncertainty + verifiedBoost + brokenPlatform + liveHealingPenalty + quotaPenalty;
   }
   // Stable tie-break: score, then intelligence, then speed, then id.
   enabledText.sort((a, b) =>
