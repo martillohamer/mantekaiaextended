@@ -384,11 +384,22 @@ async function handleStreamingCompletion(
           const winnerRoute = winner === 'secondary' ? sec : route;
           raceWinner = winner;
           raceTtfbMs = raced.ttfbMs;
+          const abortedCount = raced.abortedIds?.length ?? 0;
           raceStats.recordRace({
             winner,
             ttfbMs: raced.ttfbMs,
-            abortedCount: raced.abortedIds?.length ?? 0,
+            adaptiveDelayMs,
+            abortedCount,
           });
+          console.info(
+            `[Race] ${JSON.stringify({
+              winner,
+              winnerRoute: `${winnerRoute.platform}/${winnerRoute.modelId}`,
+              ttfbMs: raced.ttfbMs,
+              adaptiveDelayMs,
+              abortedCount,
+            })}`,
+          );
           if (canaryProbeTarget) {
             const outcome = halfOpenCanary.recordOutcome(
               canaryProbeTarget.platform,
