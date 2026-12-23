@@ -1,0 +1,217 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import express from 'express';
+import http from 'node:http';
+import { proxyRouter } from '../../routes/proxy.js';
+
+const {
+  routeRequestMock,
+  recordRateLimitHitMock,
+  recordSuccessMock,
+  recordRaceLatencyMock,
+  recordTtftRaceMock,
+  recordFlightEventMock,
+  recordRequestMock,
+  recordTokensMock,
+  setCooldownMock,
+  isInCooldownMock,
+  isHalfOpenMock,
+  checkEndUserLimitMock,
+  setStickyModelMock,
+  logRequestMock,
+} = vi.hoisted(() => ({
+  routeRequestMock: vi.fn(),
+  recordRateLimitHitMock: vi.fn(),
+  recordSuccessMock: vi.fn(),
+  recordRaceLatencyMock: vi.fn(),
+  recordTtftRaceMock: vi.fn(),
+  recordFlightEventMock: vi.fn(),
+  recordRequestMock: vi.fn(),
+  recordTokensMock: vi.fn(),
+  setCooldownMock: vi.fn(),
+  isInCooldownMock: vi.fn(() => false),
+  isHalfOpenMock: vi.fn(() => false),
+  checkEndUserLimitMock: vi.fn(() => ({ allowed: true })),
+  setStickyModelMock: vi.fn(),
+  logRequestMock: vi.fn(),
+}));
+
+vi.mock('../../db/index.js', () => ({
+  getDb: () => ({}),
+}));
+
+vi.mock('../../lib/clientAuth.js', () => ({
+  authenticateClient: () => true,
+  resolveEndUserId: () => 'test-user',
+}));
+
+vi.mock('../../lib/endUserLimits.js', () => ({
+  checkEndUserLimit: checkEndUserLimitMock,
+}));
+
+vi.mock('../../services/router.js', () => ({
+  routeRequest: routeRequestMock,
+  recordRateLimitHit: recordRateLimitHitMock,
+  recordSuccess: recordSuccessMock,
+}));
+
+vi.mock('../../services/ratelimit.js', () => ({
+  recordRequest: recordRequestMock,
+  recordTokens: recordTokensMock,
+  setCooldown: setCooldownMock,
+  classifyError: () => 'transient',
+}));
+
+vi.mock('../../lib/hedgeLatency.js', () => ({
+  recordRaceLatency: recordRaceLatencyMock,
+}));
+
+vi.mock('../../services/ttftGuard.js', () => ({
+  getTtftGuardConfig: () => ({ enabled: true, thresholdMs: 25 }),
+  getAdaptiveThresholdMs: () => 25,
+  shouldSpeculateCandidate: () => true,
+  recordTtftRace: recordTtftRaceMock,
+}));
+
+vi.mock('../../services/flightRecorder.js', () => ({
+  recordFlightEvent: recordFlightEventMock,
+}));
+
+vi.mock('../../services/realHealth.js', () => ({
+  classifyError: () => 'transient',
+  recordExecutionTelemetry: vi.fn(),
+  realHealthMonitor: {
+    isInCooldown: isInCooldownMock,
+    isHalfOpen: isHalfOpenMock,
+  },
+}));
+
+vi.mock('../../services/streamWatchdog.js', () => ({
+  withIdleStallTimeout: async function* <T>(gen: AsyncIterable<T>) {
+    for await (const chunk of gen) yield chunk;
+  },
+}));
+
+vi.mock('../../lib/runChatCompletion.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/runChatCompletion.js')>();
+  return {
+    ...actual,
+    resolvePreferredModel: (_model: string | undefined) => undefined,
+    resolveAlias: () => ({ chain: [], platforms: [] }),
+    setStickyModel: setStickyModelMock,
+    logRequest: logRequestMock,
+  };
+});
+
+function makeChunk(content: string) {
+  return {
+    id: 'chatcmpl-test',
+    object: 'chat.completion.chunk',
+    created: 1700000000,
+    model: 'test-model',
+    choices: [{ index: 0, delta: { content }, finish_reason: null }],
+  };
+}
+
+function postSse(port: number, body: unknown): Promise<{ status: number; headers: http.IncomingHttpHeaders; raw: string }> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/chat/completions',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'Authorization': 'Bearer test-key',
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => { raw += d; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, raw }));
+      },
+    );
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+describe('proxyRouter SSE streaming race', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    isInCooldownMock.mockReturnValue(false);
+    isHalfOpenMock.mockReturnValue(false);
+    checkEndUserLimitMock.mockReturnValue({ allowed: true });
+  });
+
+  it('gana el secundario, no duplica firstChunk, actualiza X-Routed-Via y registra recordRaceLatency', async () => {
+    const primaryRoute = {
+      platform: 'openrouter',
+      modelId: 'slow-model',
+      modelDbId: 1,
+      keyId: 10,
+      apiKey: 'k-primary',
+      provider: {
+        streamChatCompletion: async function* () {
+          await new Promise((r) => setTimeout(r, 150));
+          yield makeChunk('LENTO');
+        },
+      },
+    };
+
+    const secondaryRoute = {
+      platform: 'groq',
+      modelId: 'fast-model',
+      modelDbId: 2,
+      keyId: 20,
+      apiKey: 'k-secondary',
+      provider: {
+        streamChatCompletion: async function* () {
+          await new Promise((r) => setTimeout(r, 5));
+          yield makeChunk('HOLA');
+          yield makeChunk(' MUNDO');
+        },
+      },
+    };
+
+    let call = 0;
+    routeRequestMock.mockImplementation(() => {
+      call += 1;
+      return call === 1 ? primaryRoute : secondaryRoute;
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(proxyRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const res = await postSse(port, {
+        model: 'auto',
+        stream: true,
+        messages: [{ role: 'user', content: 'hola' }],
+      });
+
+      if (res.status !== 200) console.error('SSE_ERR_BODY:', res.raw);
+      expect(res.status).toBe(200);
+      expect(res.headers['x-routed-via']).toBe('groq/fast-model');
+      expect((res.raw.match(/"content":"HOLA"/g) ?? [])).toHaveLength(1);
+      expect(res.raw).toContain('"content":" MUNDO"');
+      expect(res.raw).not.toContain('LENTO');
+      expect(res.raw.trimEnd().endsWith('data: [DONE]')).toBe(true);
+
+      expect(recordRaceLatencyMock).toHaveBeenCalledTimes(1);
+      expect(recordRaceLatencyMock).toHaveBeenCalledWith('groq/fast-model', expect.any(Number));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

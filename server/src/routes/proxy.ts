@@ -2,7 +2,9 @@ import { Router } from 'express';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry, realHealthMonitor } from '../services/realHealth.js';
 import { withIdleStallTimeout } from '../services/streamWatchdog.js';
 import { recordFlightEvent } from '../services/flightRecorder.js';
-import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
+import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, recordTtftRace } from '../services/ttftGuard.js';
+import { runStreamingFirstTokenRace } from '../lib/streamingRace.js';
+import { recordRaceLatency } from '../lib/hedgeLatency.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -109,7 +111,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const raceEnabled = req.get('x-manteka-race')?.toLowerCase() === 'true' && !parsed.data.stream;
     const hedgeRaw = Number(req.get('x-manteka-hedge-ms'));
     const hedgeDelayMs = !parsed.data.stream && Number.isFinite(hedgeRaw) && hedgeRaw > 0 ? Math.min(hedgeRaw, 30000) : undefined;
-    let raceMeta: { winner: string; elapsedMs: number; hedged?: boolean } | undefined;
+    let raceMeta: { winner: string; elapsedMs: number; hedged?: boolean; skipReason?: string } | undefined;
     const result = await runChatCompletion(parsed.data, {
       race: raceEnabled,
       hedgeDelayMs,
@@ -122,6 +124,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       res.setHeader('X-Race-Ms', String(raceMeta.elapsedMs));
       if (raceMeta.hedged !== undefined) {
         res.setHeader('X-Race-Hedged', String(raceMeta.hedged));
+      }
+      if (raceMeta.skipReason) {
+        res.setHeader('X-Race-Skip-Reason', raceMeta.skipReason);
       }
     }
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
@@ -283,23 +288,53 @@ async function handleStreamingCompletion(
         } catch { secondaryRoute = null; }
         if (secondaryRoute) {
           const sec = secondaryRoute;
-          const secGen = sec.provider.streamChatCompletion(sec.apiKey, messages, sec.modelId, { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs: STREAM_TTFB_TIMEOUT_MS });
           const raceStartMs = Date.now();
-          const adaptiveCfg = { ...ttftCfg, thresholdMs: getAdaptiveThresholdMs(route.platform, route.modelId, ttftCfg.thresholdMs) };
-          const raced = await raceWithTtftGuard(
-            async () => ({ gen, r: await gen.next(), route }),
-            async () => ({ gen: secGen, r: await secGen.next(), route: sec }),
-            adaptiveCfg,
+          const adaptiveThresholdMs = getAdaptiveThresholdMs(route.platform, route.modelId, ttftCfg.thresholdMs);
+          const wrapGen = (targetRoute: RouteResult, initialGen: AsyncGenerator<any, any, unknown> | null, signal: AbortSignal) => {
+            const streamGen = initialGen ?? targetRoute.provider.streamChatCompletion(
+              targetRoute.apiKey, messages, targetRoute.modelId,
+              { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs: STREAM_TTFB_TIMEOUT_MS },
+            );
+            const onAbort = () => {
+              void streamGen.return?.(undefined as never).catch?.(() => undefined);
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+            return (async function* () {
+              try {
+                for await (const c of streamGen) {
+                  if (signal.aborted) return;
+                  yield c;
+                }
+              } finally {
+                signal.removeEventListener('abort', onAbort);
+              }
+            })();
+          };
+          const raced = await runStreamingFirstTokenRace(
+            [
+              {
+                id: 'primary',
+                start: (signal) => wrapGen(route, gen, signal),
+              },
+              {
+                id: 'secondary',
+                start: (signal) => wrapGen(sec, null, signal),
+              },
+            ],
+            { maxParallel: 2 },
           );
-          activeGen = raced.result.gen;
-          firstChunk = raced.result.r;
-          const savedMs = raced.winner === "secondary" ? Math.max(0, Date.now() - raceStartMs) : 0;
-          recordTtftRace(raced.winner, savedMs);
-          recordFlightEvent({ requestId: reqId, type: "ttft_race", platform: raced.result.route.platform, modelId: raced.result.route.modelId, winner: raced.winner, savedMs });
-          const loserGen = raced.winner === "secondary" ? gen : secGen;
-          void loserGen.return?.(undefined as never).catch?.(() => undefined);
-          if (raced.winner === "secondary") {
-            route = raced.result.route;
+          const winner = raced.winnerId === 'secondary' ? 'secondary' : 'primary';
+          const winnerRoute = winner === 'secondary' ? sec : route;
+          firstChunk = { value: raced.firstChunk, done: false };
+          activeGen = (async function* () {
+            for await (const c of raced.stream) yield c;
+          })() as AsyncGenerator<any, any, unknown>;
+          const savedMs = winner === 'secondary' ? Math.max(0, Date.now() - raceStartMs) : 0;
+          recordTtftRace(winner, savedMs);
+          recordRaceLatency(`${winnerRoute.platform}/${winnerRoute.modelId}`, raced.ttfbMs);
+          recordFlightEvent({ requestId: reqId, type: "ttft_race", platform: winnerRoute.platform, modelId: winnerRoute.modelId, winner, savedMs });
+          if (winner === 'secondary') {
+            route = sec;
             recordRequest(route.platform, route.modelId, route.keyId);
           }
         }

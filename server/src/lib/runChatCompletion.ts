@@ -12,6 +12,8 @@ import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { runSpeculativeRace } from './speculativeRace.js';
 import { runAdaptiveHedging } from './adaptiveHedging.js';
+import { evaluateHedgeBudget, type HedgeSkipReason } from './hedgeBudget.js';
+import { computeAdaptiveHedgeDelay, recordRaceLatency } from './hedgeLatency.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -593,7 +595,7 @@ export { extractUpstreamStatus };
 export interface RunChatCompletionOptions {
   race?: boolean;
   hedgeDelayMs?: number;
-  onRace?: (meta: { winner: string; elapsedMs: number; hedged?: boolean }) => void;
+  onRace?: (meta: { winner: string; elapsedMs: number; hedged?: boolean; skipReason?: HedgeSkipReason }) => void;
 }
 
 export async function runChatCompletion(
@@ -731,11 +733,26 @@ export async function runChatCompletion(
         let racedValue: { route: RouteResult; res: ChatCompletionResponse };
         let racedErrorsCount: number;
         let racedHedged: boolean;
+        let racedSkipReason: HedgeSkipReason | undefined;
         if ((opts.hedgeDelayMs ?? 0) > 0) {
+          const secondaryCandidate = candidates[1];
+          const hedgeDecision = secondaryCandidate
+            ? evaluateHedgeBudget({
+                platform: secondaryCandidate.route.platform,
+                modelId: secondaryCandidate.route.modelId,
+                keyId: secondaryCandidate.route.keyId,
+                estimatedTokens: estimatedTotal,
+              })
+            : { allowed: false, reason: 'disabled' as const };
+          if (!hedgeDecision.allowed) racedSkipReason = hedgeDecision.reason;
+          const effectiveHedgeDelayMs =
+            opts.hedgeDelayMs && opts.hedgeDelayMs > 0
+              ? opts.hedgeDelayMs
+              : computeAdaptiveHedgeDelay(candidates[0].id);
           const hedgedRes = await runAdaptiveHedging(
             toRunner(candidates[0]),
-            candidates[1] ? toRunner(candidates[1]) : undefined,
-            { hedgeDelayMs: opts.hedgeDelayMs! },
+            hedgeDecision.allowed && secondaryCandidate ? toRunner(secondaryCandidate) : undefined,
+            { hedgeDelayMs: effectiveHedgeDelayMs },
           );
           racedWinnerId = hedgedRes.winnerId;
           racedElapsedMs = hedgedRes.elapsedMs;
@@ -750,15 +767,58 @@ export async function runChatCompletion(
           racedErrorsCount = specRes.errors.length;
           racedHedged = true;
         }
-        opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged });
+        recordRaceLatency(racedWinnerId, racedElapsedMs);
+        opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged, skipReason: racedSkipReason });
         const win = racedValue;
+        const winLatencyMs = Date.now() - start;
+        const winTokens = win.res.usage?.total_tokens ?? 0;
+        recordRequest(win.route.platform, win.route.modelId, win.route.keyId);
+        recordTokens(win.route.platform, win.route.modelId, win.route.keyId, winTokens);
+        recordSuccess(win.route.modelDbId);
+        setStickyModel(messages, win.route.modelDbId);
+        if (!parsed.probe) {
+          logRequest({
+            platform: win.route.platform,
+            modelId: win.route.modelId,
+            status: 'success',
+            inputTokens: win.res.usage?.prompt_tokens ?? 0,
+            outputTokens: win.res.usage?.completion_tokens ?? 0,
+            latencyMs: winLatencyMs,
+            error: null,
+            attempts: racedErrorsCount,
+            hasImage: requireVision,
+            responseFormat: responseFormatType,
+            keyId: win.route.keyId,
+            requestId: reqId,
+          });
+          recordExecutionTelemetry({
+            platform: win.route.platform,
+            modelId: win.route.modelId,
+            success: true,
+            step: 'chat',
+            latencyMs: winLatencyMs,
+          });
+        }
+        if (cacheEligible) {
+          responseCache.set(
+            'llm',
+            llmCacheKey,
+            {
+              response: win.res,
+              routedPlatform: win.route.platform,
+              routedModel: win.route.modelId,
+              routedDisplayName: win.route.displayName,
+            },
+            parsed.cacheTtlMs ?? DEFAULT_LLM_CACHE_TTL_MS,
+          );
+        }
         return {
           response: win.res,
           routedPlatform: win.route.platform,
           routedModel: win.route.modelId,
           routedDisplayName: win.route.displayName,
           attempts: racedErrorsCount,
-          latencyMs: Date.now() - start,
+          latencyMs: winLatencyMs,
           cached: false,
         };
       } catch {
