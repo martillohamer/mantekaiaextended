@@ -203,6 +203,9 @@ describe('proxyRouter SSE streaming race', () => {
       if (res.status !== 200) console.error('SSE_ERR_BODY:', res.raw);
       expect(res.status).toBe(200);
       expect(res.headers['x-routed-via']).toBe('groq/fast-model');
+      expect(res.headers['x-race-winner']).toBe('secondary');
+      expect(Number(res.headers['x-race-ttfb-ms'])).toBeGreaterThanOrEqual(0);
+      expect(res.headers['x-race-skip-reason']).toBeUndefined();
       expect((res.raw.match(/"content":"HOLA"/g) ?? [])).toHaveLength(1);
       expect(res.raw).toContain('"content":" MUNDO"');
       expect(res.raw).not.toContain('LENTO');
@@ -210,6 +213,72 @@ describe('proxyRouter SSE streaming race', () => {
 
       expect(recordRaceLatencyMock).toHaveBeenCalledTimes(1);
       expect(recordRaceLatencyMock).toHaveBeenCalledWith('groq/fast-model', expect.any(Number));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('si el secundario está en cooldown, no lanza carrera y expone X-Race-Skip-Reason', async () => {
+    const primaryRoute = {
+      platform: 'openrouter',
+      modelId: 'primary-model',
+      modelDbId: 1,
+      keyId: 10,
+      apiKey: 'k-primary',
+      provider: {
+        streamChatCompletion: async function* () {
+          yield makeChunk('PRIMARIO');
+        },
+      },
+    };
+
+    const secondaryStreamSpy = vi.fn(async function* () {
+      yield makeChunk('SECUNDARIO');
+    });
+
+    const secondaryRoute = {
+      platform: 'groq',
+      modelId: 'cooldown-model',
+      modelDbId: 2,
+      keyId: 20,
+      apiKey: 'k-secondary',
+      provider: {
+        streamChatCompletion: secondaryStreamSpy,
+      },
+    };
+
+    let call = 0;
+    routeRequestMock.mockImplementation(() => {
+      call += 1;
+      return call === 1 ? primaryRoute : secondaryRoute;
+    });
+
+    isInCooldownMock.mockImplementation((platform: string, modelId: string) =>
+      platform === 'groq' && modelId === 'cooldown-model',
+    );
+
+    const app = express();
+    app.use(express.json());
+    app.use(proxyRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const res = await postSse(port, {
+        model: 'auto',
+        stream: true,
+        messages: [{ role: 'user', content: 'hola' }],
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers['x-routed-via']).toBe('openrouter/primary-model');
+      expect(res.headers['x-race-skip-reason']).toBe('key_cooldown');
+      expect(res.headers['x-race-winner']).toBeUndefined();
+      expect(res.raw).toContain('"content":"PRIMARIO"');
+      expect(secondaryStreamSpy).not.toHaveBeenCalled();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

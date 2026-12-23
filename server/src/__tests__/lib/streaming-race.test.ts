@@ -98,4 +98,37 @@ describe('runStreamingFirstTokenRace', () => {
       ]),
     ).rejects.toThrow('All streaming race candidates failed');
   });
+
+  it('cancela el timer del secundario si el primario gana antes de delayMs', async () => {
+    let secondaryStarted = false;
+
+    const result = await runStreamingFirstTokenRace(
+      [
+        {
+          id: 'primary',
+          start: async function* () {
+            yield 'ok-rapido';
+            yield 'resto';
+          },
+        },
+        {
+          id: 'secondary',
+          delayMs: 200,
+          start: async function* () {
+            secondaryStarted = true;
+            yield 'nunca-deberia-salir';
+          },
+        },
+      ],
+      { maxParallel: 2 },
+    );
+
+    expect(result.winnerId).toBe('primary');
+    expect(result.firstChunk).toBe('ok-rapido');
+    expect(result.abortedIds).toContain('secondary');
+
+    // Espera un poco más del delayMs para confirmar que el timer fue cancelado
+    await new Promise((r) => setTimeout(r, 230));
+    expect(secondaryStarted).toBe(false);
+  });
 });

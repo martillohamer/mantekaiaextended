@@ -256,6 +256,9 @@ async function handleStreamingCompletion(
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Routed-Via', `${route.platform}/${route.modelId}`);
+      if (raceWinner) res.setHeader('X-Race-Winner', raceWinner);
+      if (raceTtfbMs !== null) res.setHeader('X-Race-TTFB-Ms', String(Math.round(raceTtfbMs)));
+      if (raceSkipReason) res.setHeader('X-Race-Skip-Reason', raceSkipReason);
       if (attempt > 0) res.setHeader('X-Fallback-Attempts', String(attempt));
       headersFlushed = true;
     };
