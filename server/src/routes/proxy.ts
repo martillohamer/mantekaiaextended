@@ -303,10 +303,31 @@ async function handleStreamingCompletion(
       // A real chunk already went out — the partial response is committed, so
       // a model switch is impossible. Surface the break as an SSE error.
       if (streamStarted) {
-        console.error(`[Proxy] Mid-stream error from ${route.displayName}:`, err.message);
-        const payload = { error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } };
-        try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* socket gone */ }
-        try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
+        console.error(`[Proxy] Mid-stream error from ${route.displayName} (req=${reqId}):`, err.message);
+        if (!data.probe) {
+          recordExecutionTelemetry({
+            platform: route.platform,
+            modelId: route.modelId,
+            success: false,
+            latencyMs: latency,
+            errorCategory: classifyRealHealthError(err?.message ?? ''),
+            errorMessage: `mid_stream: ${err?.message ?? ''}`,
+            step: "chat_stream_mid_error",
+          });
+        }
+        const payload = {
+          error: {
+            message: `Provider error (${route.displayName}): stream interrupted`,
+            type: 'stream_error',
+            requestId: reqId,
+            platform: route.platform,
+            model: route.modelId,
+          },
+        };
+        if (!res.writableEnded) {
+          try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* socket gone */ }
+          try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
+        }
         return;
       }
 
