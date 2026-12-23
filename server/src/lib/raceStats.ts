@@ -12,6 +12,14 @@ export interface RaceStatsSnapshot {
     p50Ms: number | null;
     p95Ms: number | null;
   };
+  adaptiveDelayMs: {
+    count: number;
+    windowSize: number;
+    lastMs: number | null;
+    avgMs: number | null;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  };
   updatedAt: string | null;
 }
 
@@ -26,6 +34,8 @@ class RaceStatsAccumulator {
   private readonly skipsByReason = new Map<string, number>();
   private readonly samples: number[] = [];
   private lastTtfbMs: number | null = null;
+  private readonly delaySamples: number[] = [];
+  private lastAdaptiveDelayMs: number | null = null;
   private updatedAt: string | null = null;
 
   constructor(maxSamples = DEFAULT_WINDOW) {
@@ -35,6 +45,7 @@ class RaceStatsAccumulator {
   recordRace(params: {
     winner: 'primary' | 'secondary' | string;
     ttfbMs?: number | null;
+    adaptiveDelayMs?: number | null;
     abortedCount?: number;
   }): void {
     this.totalRaces += 1;
@@ -51,6 +62,13 @@ class RaceStatsAccumulator {
       this.samples.push(params.ttfbMs);
       if (this.samples.length > this.maxSamples) {
         this.samples.shift();
+      }
+    }
+    if (typeof params.adaptiveDelayMs === 'number' && Number.isFinite(params.adaptiveDelayMs) && params.adaptiveDelayMs >= 0) {
+      this.lastAdaptiveDelayMs = params.adaptiveDelayMs;
+      this.delaySamples.push(params.adaptiveDelayMs);
+      if (this.delaySamples.length > this.maxSamples) {
+        this.delaySamples.shift();
       }
     }
     this.updatedAt = new Date().toISOString();
@@ -71,6 +89,8 @@ class RaceStatsAccumulator {
   snapshot(): RaceStatsSnapshot {
     const sorted = [...this.samples].sort((a, b) => a - b);
     const sum = sorted.reduce((acc, v) => acc + v, 0);
+    const sortedDelays = [...this.delaySamples].sort((a, b) => a - b);
+    const delaySum = sortedDelays.reduce((acc, v) => acc + v, 0);
     const skipsObj: Record<string, number> = {};
     for (const [k, v] of this.skipsByReason.entries()) {
       skipsObj[k] = v;
@@ -90,6 +110,14 @@ class RaceStatsAccumulator {
         p50Ms: this.percentile(sorted, 0.5),
         p95Ms: this.percentile(sorted, 0.95),
       },
+      adaptiveDelayMs: {
+        count: sortedDelays.length,
+        windowSize: this.maxSamples,
+        lastMs: this.lastAdaptiveDelayMs,
+        avgMs: sortedDelays.length ? Math.round((delaySum / sortedDelays.length) * 100) / 100 : null,
+        p50Ms: this.percentile(sortedDelays, 0.5),
+        p95Ms: this.percentile(sortedDelays, 0.95),
+      },
       updatedAt: this.updatedAt,
     };
   }
@@ -102,6 +130,8 @@ class RaceStatsAccumulator {
     this.skipsByReason.clear();
     this.samples.length = 0;
     this.lastTtfbMs = null;
+    this.delaySamples.length = 0;
+    this.lastAdaptiveDelayMs = null;
     this.updatedAt = null;
   }
 }
