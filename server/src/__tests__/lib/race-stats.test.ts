@@ -57,6 +57,7 @@ describe('raceStats y GET /api/health/race', () => {
       const body = (await res.json()) as {
         ok: boolean;
         race: { secondaryWins: number; ttfbMs: { lastMs: number } };
+        adaptiveDelay: { baseMs: number; effectiveMs: number };
         canary: {
           activeProbes: { totalActive: number; byRoute: Record<string, number> };
           outcomes: {
@@ -76,6 +77,10 @@ describe('raceStats y GET /api/health/race', () => {
         };
       };
       expect(body.ok).toBe(true);
+      expect(body.adaptiveDelay).toBeDefined();
+      expect(typeof body.adaptiveDelay.baseMs).toBe('number');
+      expect(typeof body.adaptiveDelay.effectiveMs).toBe('number');
+      expect(body.adaptiveDelay.effectiveMs).toBeGreaterThanOrEqual(0);
       expect(body.race.secondaryWins).toBe(1);
       expect(body.race.ttfbMs.lastMs).toBe(42);
       expect(body.canary.activeProbes.totalActive).toBe(1);

@@ -205,6 +205,7 @@ describe('proxyRouter SSE streaming race', () => {
       expect(res.status).toBe(200);
       expect(res.headers['x-routed-via']).toBe('groq/fast-model');
       expect(res.headers['x-race-winner']).toBe('secondary');
+      expect(Number(res.headers['x-race-delay-ms'])).toBeGreaterThanOrEqual(0);
       expect(Number(res.headers['x-race-ttfb-ms'])).toBeGreaterThanOrEqual(0);
       expect(res.headers['x-race-skip-reason']).toBeUndefined();
       expect((res.raw.match(/"content":"HOLA"/g) ?? [])).toHaveLength(1);
