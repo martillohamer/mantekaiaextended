@@ -95,4 +95,53 @@ describe('raceStats y GET /api/health/race', () => {
     expect(computeAdaptiveRaceDelay({ p50Ms: 180, p95Ms: 420 }, 400)).toBe(600);
     expect(computeAdaptiveRaceDelay({ p50Ms: 900, p95Ms: 2400 }, 800)).toBe(100);
   });
+
+  it('reinicia raceStats y canary mediante POST /api/health/race/reset', async () => {
+    raceStats.recordRace({
+      winner: 'primary',
+      ttfbMs: 320,
+      abortedCount: 1,
+    });
+
+    const app = express();
+    app.use('/api/health', healthRouter);
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+      const resetRes = await fetch(`http://127.0.0.1:${port}/api/health/race/reset`, {
+        method: 'POST',
+      });
+      expect(resetRes.status).toBe(200);
+      const resetBody = (await resetRes.json()) as {
+        ok: boolean;
+        resetAt: number;
+        canary: { activeProbes: unknown; outcomes: unknown; policy: unknown };
+      };
+      expect(resetBody.ok).toBe(true);
+      expect(typeof resetBody.resetAt).toBe('number');
+      expect(resetBody.canary).toBeDefined();
+
+      const healthRes = await fetch(`http://127.0.0.1:${port}/api/health/race`);
+      expect(healthRes.status).toBe(200);
+      const healthBody = (await healthRes.json()) as {
+        race: {
+          totalRaces: number;
+          ttfbMs: { count: number; p50Ms: number | null; p95Ms: number | null };
+        };
+      };
+      expect(healthBody.race.totalRaces).toBe(0);
+      expect(healthBody.race.ttfbMs.count).toBe(0);
+      expect(healthBody.race.ttfbMs.p50Ms).toBeNull();
+      expect(healthBody.race.ttfbMs.p95Ms).toBeNull();
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
 });
