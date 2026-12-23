@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { raceStats } from '../lib/raceStats.js';
+import { raceStats, computeAdaptiveRaceDelay } from '../lib/raceStats.js';
 import { halfOpenCanary, getEnvPromotionPolicy } from '../lib/halfOpenCanary.js';
 import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
@@ -94,9 +94,16 @@ healthRouter.get("/flight-recorder", (req, res) => {
 });
 
 healthRouter.get('/race', (_req: Request, res: Response) => {
+  const raceSnapshot = raceStats.snapshot();
+  const baseThresholdMs = Number.parseInt(process.env.RACE_ADAPTIVE_THRESHOLD_MS ?? '400', 10);
+  const fallbackMs = Number.isFinite(baseThresholdMs) ? baseThresholdMs : 400;
   res.json({
     ok: true,
-    race: raceStats.snapshot(),
+    race: raceSnapshot,
+    adaptiveDelay: {
+      baseMs: fallbackMs,
+      effectiveMs: computeAdaptiveRaceDelay(raceSnapshot.ttfbMs, fallbackMs),
+    },
     canary: {
       activeProbes: halfOpenCanary.snapshot(),
       outcomes: halfOpenCanary.getOutcomeStats(),

@@ -250,7 +250,8 @@ async function handleStreamingCompletion(
     let heartbeat: ReturnType<typeof setInterval> | null = null;
     let raceWinner: string | null = null;
     let raceTtfbMs: number | null = null;
-    let raceSkipReason: string | null = null;
+    let lastAdaptiveDelayMs: number | null = null;
+  let raceSkipReason: string | null = null;
     let releaseHalfOpenCanary: (() => void) | null = null;
     let canaryProbeTarget: { platform: string; modelId: string; modelDbId: number } | null = null;
     const releaseCanarySlot = () => {
@@ -270,6 +271,7 @@ async function handleStreamingCompletion(
       if (raceWinner) res.setHeader('X-Race-Winner', raceWinner);
       if (raceTtfbMs !== null) res.setHeader('X-Race-TTFB-Ms', String(Math.round(raceTtfbMs)));
       if (raceSkipReason) res.setHeader('X-Race-Skip-Reason', raceSkipReason);
+      if (lastAdaptiveDelayMs !== null) res.setHeader('X-Race-Delay-Ms', String(lastAdaptiveDelayMs));
       if (attempt > 0) res.setHeader('X-Fallback-Attempts', String(attempt));
       headersFlushed = true;
     };
@@ -342,6 +344,8 @@ async function handleStreamingCompletion(
           const sec = secondaryRoute;
           const raceStartMs = Date.now();
           const adaptiveThresholdMs = getAdaptiveThresholdMs(route.platform, route.modelId, ttftCfg.thresholdMs);
+          const adaptiveDelayMs = computeAdaptiveRaceDelay(raceStats.snapshot().ttfbMs, adaptiveThresholdMs);
+          lastAdaptiveDelayMs = adaptiveDelayMs;
           const wrapGen = (targetRoute: RouteResult, initialGen: AsyncGenerator<any, any, unknown> | null, signal: AbortSignal) => {
             const streamGen = initialGen ?? targetRoute.provider.streamChatCompletion(
               targetRoute.apiKey, messages, targetRoute.modelId,
@@ -370,7 +374,7 @@ async function handleStreamingCompletion(
               },
               {
                 id: 'secondary',
-                delayMs: computeAdaptiveRaceDelay(raceStats.snapshot().ttfbMs, adaptiveThresholdMs),
+                delayMs: adaptiveDelayMs,
                 start: (signal) => wrapGen(sec, null, signal),
               },
             ],
