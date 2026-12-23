@@ -25,5 +25,19 @@ export default defineConfig(({ mode }) => {
         '/v1': `http://localhost:${serverPort}`,
       },
     },
+    build: {
+      chunkSizeWarningLimit: 700,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react'
+            if (id.includes('@tanstack/react-query')) return 'vendor-query'
+            if (id.includes('lucide-react')) return 'vendor-icons'
+            return 'vendor'
+          },
+        },
+      },
+    },
   }
 })
