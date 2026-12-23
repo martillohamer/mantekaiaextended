@@ -99,6 +99,7 @@ healthRouter.get('/race', (_req: Request, res: Response) => {
     race: raceStats.snapshot(),
     canary: {
       activeProbes: halfOpenCanary.snapshot(),
+      outcomes: halfOpenCanary.getOutcomeStats(),
     },
   });
 });

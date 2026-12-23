@@ -1,3 +1,13 @@
+export interface CanaryOutcomeStats {
+  promotions: number;
+  demotions: number;
+  holds: number;
+  lastAction: 'promote' | 'demote' | 'hold' | null;
+  lastTarget: string | null;
+  lastTtfbMs: number | null;
+  lastAt: number | null;
+}
+
 export interface CanaryPromotionPolicy {
   promoteAfterSuccesses: number;
   demoteAfterFailures: number;
@@ -40,6 +50,15 @@ const DEFAULT_CONFIG: HalfOpenCanaryConfig = {
 class HalfOpenCanaryGate {
   private readonly activeProbes = new Map<string, number>();
   private readonly probeStats = new Map<string, { ok: number; fail: number; lastTtfbMs: number | null }>();
+  private outcomeStats: CanaryOutcomeStats = {
+    promotions: 0,
+    demotions: 0,
+    holds: 0,
+    lastAction: null,
+    lastTarget: null,
+    lastTtfbMs: null,
+    lastAt: null,
+  };
   private tickCounter = 0;
 
   private keyFor(platform: string, modelId: string): string {
@@ -105,6 +124,20 @@ class HalfOpenCanaryGate {
   }
 
 
+  private trackOutcome(action: 'promote' | 'demote' | 'hold', key: string, ttfbMs: number | null): void {
+    if (action === 'promote') this.outcomeStats.promotions += 1;
+    else if (action === 'demote') this.outcomeStats.demotions += 1;
+    else this.outcomeStats.holds += 1;
+    this.outcomeStats.lastAction = action;
+    this.outcomeStats.lastTarget = key;
+    this.outcomeStats.lastTtfbMs = ttfbMs;
+    this.outcomeStats.lastAt = Date.now();
+  }
+
+  getOutcomeStats(): CanaryOutcomeStats {
+    return { ...this.outcomeStats };
+  }
+
   recordOutcome(
     platform: string,
     modelId: string,
@@ -123,9 +156,11 @@ class HalfOpenCanaryGate {
       current.lastTtfbMs = ttfb;
       if (current.ok >= Math.max(1, cfg.promoteAfterSuccesses)) {
         this.probeStats.delete(key);
+        this.trackOutcome('promote', key, ttfb);
         return { action: 'promote', consecutiveSuccesses: current.ok, consecutiveFailures: 0, lastTtfbMs: ttfb };
       }
       this.probeStats.set(key, current);
+      this.trackOutcome('hold', key, ttfb);
       return { action: 'hold', consecutiveSuccesses: current.ok, consecutiveFailures: 0, lastTtfbMs: ttfb };
     }
 
@@ -134,15 +169,26 @@ class HalfOpenCanaryGate {
     current.lastTtfbMs = ttfb;
     if (current.fail >= Math.max(1, cfg.demoteAfterFailures)) {
       this.probeStats.delete(key);
+      this.trackOutcome('demote', key, ttfb);
       return { action: 'demote', consecutiveSuccesses: 0, consecutiveFailures: current.fail, lastTtfbMs: ttfb };
     }
     this.probeStats.set(key, current);
+    this.trackOutcome('hold', key, ttfb);
     return { action: 'hold', consecutiveSuccesses: 0, consecutiveFailures: current.fail, lastTtfbMs: ttfb };
   }
 
   reset(): void {
     this.activeProbes.clear();
     this.probeStats.clear();
+    this.outcomeStats = {
+      promotions: 0,
+      demotions: 0,
+      holds: 0,
+      lastAction: null,
+      lastTarget: null,
+      lastTtfbMs: null,
+      lastAt: null,
+    };
     this.tickCounter = 0;
   }
 }
