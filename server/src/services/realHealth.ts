@@ -73,6 +73,7 @@ interface InternalState {
   lastUpdatedAt: number;
   cooldownUntil: number;
   basePenalty: number;
+  canaryInFlight?: boolean;
 }
 
 export class RealHealthMonitor {
@@ -199,6 +200,26 @@ export class RealHealthMonitor {
   getRemainingCooldownMs(platform: string, modelId: string, now = Date.now()): number {
     const state = this.states.get(this.keyFor(platform, modelId));
     return state && now < state.cooldownUntil ? state.cooldownUntil - now : 0;
+  }
+
+  isHalfOpen(platform: string, modelId: string, now = Date.now()): boolean {
+    const state = this.states.get(this.keyFor(platform, modelId));
+    return Boolean(state && state.cooldownUntil > 0 && now >= state.cooldownUntil && state.basePenalty > 0);
+  }
+
+  tryAcquireCanary(platform: string, modelId: string, now = Date.now()): boolean {
+    const state = this.states.get(this.keyFor(platform, modelId));
+    if (!state || !(state.cooldownUntil > 0 && now >= state.cooldownUntil && state.basePenalty > 0)) {
+      return true;
+    }
+    if (state.canaryInFlight) return false;
+    state.canaryInFlight = true;
+    return true;
+  }
+
+  releaseCanary(platform: string, modelId: string): void {
+    const state = this.states.get(this.keyFor(platform, modelId));
+    if (state) state.canaryInFlight = false;
   }
 
   getPenalty(platform: string, modelId: string, now = Date.now()): number {

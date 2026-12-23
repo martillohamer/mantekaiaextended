@@ -261,7 +261,7 @@ async function handleStreamingCompletion(
           const sKeys = new Set(skipKeys); sKeys.add(String(route.keyId));
           const sModels = new Set(skipModels); sModels.add(route.modelDbId);
           const cand = routeRequest(estimatedTotal, sKeys, preferredModel, requireVision, requireJsonMode, false, "text", undefined, aliasChain, aliasPlatforms, sModels);
-          if (cand.modelDbId !== route.modelDbId && !realHealthMonitor.isInCooldown(cand.platform, cand.modelId) && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
+          if (cand.modelDbId !== route.modelDbId && !realHealthMonitor.isInCooldown(cand.platform, cand.modelId) && !realHealthMonitor.isHalfOpen(cand.platform, cand.modelId) && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
             secondaryRoute = cand;
           }
         } catch { secondaryRoute = null; }
