@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import type { ChatMessage, ChatCompletionResponse, ChatContentPart } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
+import { halfOpenCanary } from './halfOpenCanary.js';
+import { realHealthMonitor } from '../services/realHealth.js';
 import { recordRequest, recordTokens, setCooldown, setKeyCooldown, classifyError } from '../services/ratelimit.js';
 import { getDb } from '../db/index.js';
 import { clientCtx } from './clientAuth.js';
@@ -688,6 +690,15 @@ export async function runChatCompletion(
 
   if ((opts.race || (opts.hedgeDelayMs ?? 0) > 0) && !parsed.stream) {
     const candidates: Array<{ id: string; route: RouteResult }> = [];
+    let releaseHalfOpenCanary: (() => void) | null = null;
+    let canaryProbeTarget: { platform: string; modelId: string; modelDbId: number } | null = null;
+    const releaseCanarySlot = () => {
+      if (releaseHalfOpenCanary) {
+        const rel = releaseHalfOpenCanary;
+        releaseHalfOpenCanary = null;
+        rel();
+      }
+    };
     const seen = new Set<string>();
     const raceSkipKeys = new Set<string>(skipKeys);
     for (let i = 0; i < 2; i++) {
@@ -707,6 +718,15 @@ export async function runChatCompletion(
         );
         const id = `${r.platform}/${r.modelId}`;
         if (!seen.has(id)) {
+          const isSecondary = candidates.length === 1;
+          if (isSecondary && realHealthMonitor.isHalfOpen(r.platform, r.modelId)) {
+            const canary = halfOpenCanary.evaluate(r.platform, r.modelId);
+            if (!canary.allowed) {
+              continue;
+            }
+            releaseHalfOpenCanary = halfOpenCanary.acquire(r.platform, r.modelId);
+            canaryProbeTarget = { platform: r.platform, modelId: r.modelId, modelDbId: r.modelDbId };
+          }
           seen.add(id);
           candidates.push({ id, route: r });
         }
@@ -774,6 +794,25 @@ export async function runChatCompletion(
         const winTokens = win.res.usage?.total_tokens ?? 0;
         recordRequest(win.route.platform, win.route.modelId, win.route.keyId);
         recordTokens(win.route.platform, win.route.modelId, win.route.keyId, winTokens);
+        if (canaryProbeTarget) {
+          const won = win.route.platform === canaryProbeTarget.platform && win.route.modelId === canaryProbeTarget.modelId;
+          const outcome = halfOpenCanary.recordOutcome(
+            canaryProbeTarget.platform,
+            canaryProbeTarget.modelId,
+            { ok: won, ttfbMs: won ? racedElapsedMs : null },
+          );
+          if (outcome.action === 'promote') {
+            console.info(
+              `[Canary] ${canaryProbeTarget.platform}/${canaryProbeTarget.modelId} -> promote (ok=${outcome.consecutiveSuccesses}, ttfbMs=${outcome.lastTtfbMs})`,
+            );
+          } else if (outcome.action === 'demote') {
+            console.info(
+              `[Canary] ${canaryProbeTarget.platform}/${canaryProbeTarget.modelId} -> demote (fail=${outcome.consecutiveFailures}, ttfbMs=${outcome.lastTtfbMs})`,
+            );
+          }
+          canaryProbeTarget = null;
+        }
+        releaseCanarySlot();
         recordSuccess(win.route.modelDbId);
         setStickyModel(messages, win.route.modelDbId);
         if (!parsed.probe) {
