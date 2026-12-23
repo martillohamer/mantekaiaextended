@@ -1,0 +1,62 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import express from 'express';
+import http from 'node:http';
+import { raceStats } from '../../lib/raceStats.js';
+import { healthRouter } from '../../routes/health.js';
+
+describe('raceStats y GET /api/health/race', () => {
+  beforeEach(() => {
+    raceStats.reset();
+  });
+
+  it('calcula victorias, skips, abortos y percentiles p50/p95 en ventana deslizante', () => {
+    raceStats.recordSkip('key_cooldown');
+    raceStats.recordSkip('key_cooldown');
+    raceStats.recordSkip('rpm_exhausted');
+
+    for (let i = 1; i <= 20; i += 1) {
+      raceStats.recordRace({
+        winner: i % 2 === 0 ? 'secondary' : 'primary',
+        ttfbMs: i * 10,
+        abortedCount: 1,
+      });
+    }
+
+    const snap = raceStats.snapshot();
+    expect(snap.totalRaces).toBe(20);
+    expect(snap.primaryWins).toBe(10);
+    expect(snap.secondaryWins).toBe(10);
+    expect(snap.abortedLosers).toBe(20);
+    expect(snap.skipsByReason).toEqual({
+      key_cooldown: 2,
+      rpm_exhausted: 1,
+    });
+    expect(snap.ttfbMs.count).toBe(20);
+    expect(snap.ttfbMs.lastMs).toBe(200);
+    expect(snap.ttfbMs.p50Ms).toBe(100);
+    expect(snap.ttfbMs.p95Ms).toBe(190);
+  });
+
+  it('expone el snapshot en GET /api/health/race', async () => {
+    raceStats.recordRace({ winner: 'secondary', ttfbMs: 42, abortedCount: 1 });
+
+    const app = express();
+    app.use('/api/health', healthRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health/race`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; race: { secondaryWins: number; ttfbMs: { lastMs: number } } };
+      expect(body.ok).toBe(true);
+      expect(body.race.secondaryWins).toBe(1);
+      expect(body.race.ttfbMs.lastMs).toBe(42);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

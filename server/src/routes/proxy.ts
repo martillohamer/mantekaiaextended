@@ -4,6 +4,7 @@ import { withIdleStallTimeout } from '../services/streamWatchdog.js';
 import { recordFlightEvent } from '../services/flightRecorder.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, recordTtftRace } from '../services/ttftGuard.js';
 import { runStreamingFirstTokenRace } from '../lib/streamingRace.js';
+import { raceStats } from '../lib/raceStats.js';
 import { recordRaceLatency } from '../lib/hedgeLatency.js';
 import { evaluateHedgeBudget } from '../lib/hedgeBudget.js';
 import type { Request, Response } from 'express';
@@ -307,6 +308,7 @@ async function handleStreamingCompletion(
               secondaryRoute = cand;
             } else {
               raceSkipReason = budget.reason ?? null;
+              raceStats.recordSkip(raceSkipReason ?? 'unknown');
             }
           }
         } catch { secondaryRoute = null; }
@@ -352,6 +354,11 @@ async function handleStreamingCompletion(
           const winnerRoute = winner === 'secondary' ? sec : route;
           raceWinner = winner;
           raceTtfbMs = raced.ttfbMs;
+          raceStats.recordRace({
+            winner,
+            ttfbMs: raced.ttfbMs,
+            abortedCount: raced.abortedIds?.length ?? 0,
+          });
           firstChunk = { value: raced.firstChunk, done: false };
           activeGen = (async function* () {
             for await (const c of raced.stream) yield c;
