@@ -1,4 +1,4 @@
-import { DoomsdayTelemetryPanel, type TtftGuardView, type StreamWatchdogView } from "../components/DoomsdayTelemetryPanel";
+import { DoomsdayTelemetryPanel, type TtftGuardView, type StreamWatchdogView, type FlightRecorderStatsView } from "../components/DoomsdayTelemetryPanel";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Cpu, Workflow, Clock } from "lucide-react";
@@ -63,6 +63,7 @@ interface HealthResponse {
   realHealth: ModelHealthEntry[];
   ttftGuard?: TtftGuardView;
   streamWatchdog?: StreamWatchdogView;
+  flightRecorder?: FlightRecorderStatsView;
   quota?: Record<string, unknown> | null;
 }
 
@@ -2189,7 +2190,7 @@ export default function CommandCenterPage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <DoomsdayTelemetryPanel ttftGuard={healthQuery.data?.ttftGuard} streamWatchdog={healthQuery.data?.streamWatchdog} quota={healthQuery.data?.quota} />
+          <DoomsdayTelemetryPanel ttftGuard={healthQuery.data?.ttftGuard} streamWatchdog={healthQuery.data?.streamWatchdog} flightRecorder={healthQuery.data?.flightRecorder} quota={healthQuery.data?.quota} />
           {realHealthList.length === 0 ? (
             <div className="text-center py-8 text-sm text-muted-foreground border border-dashed rounded-lg">
               Aún no hay telemetría registrada en esta sesión. Ejecuta un pipeline para ver métricas en vivo.
