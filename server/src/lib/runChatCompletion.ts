@@ -12,6 +12,7 @@ import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { runSpeculativeRace } from './speculativeRace.js';
 import { runAdaptiveHedging } from './adaptiveHedging.js';
+import { evaluateHedgeBudget } from './hedgeBudget.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -732,9 +733,18 @@ export async function runChatCompletion(
         let racedErrorsCount: number;
         let racedHedged: boolean;
         if ((opts.hedgeDelayMs ?? 0) > 0) {
+          const secondaryCandidate = candidates[1];
+          const hedgeDecision = secondaryCandidate
+            ? evaluateHedgeBudget({
+                platform: secondaryCandidate.route.platform,
+                modelId: secondaryCandidate.route.modelId,
+                keyId: secondaryCandidate.route.keyId,
+                estimatedTokens: estimatedTotal,
+              })
+            : { allowed: false, reason: 'disabled' as const };
           const hedgedRes = await runAdaptiveHedging(
             toRunner(candidates[0]),
-            candidates[1] ? toRunner(candidates[1]) : undefined,
+            hedgeDecision.allowed && secondaryCandidate ? toRunner(secondaryCandidate) : undefined,
             { hedgeDelayMs: opts.hedgeDelayMs! },
           );
           racedWinnerId = hedgedRes.winnerId;
