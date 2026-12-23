@@ -347,4 +347,78 @@ describe('proxyRouter SSE streaming race', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('promueve el candidato half-open tras dos victorias SSE consecutivas y llama a recordSuccess', async () => {
+    halfOpenCanary.reset();
+    recordSuccessMock.mockClear();
+    isHalfOpenMock.mockImplementation((platform: string, modelId: string) =>
+      platform === 'groq' && modelId === 'half-open-model',
+    );
+    isInCooldownMock.mockReturnValue(false);
+
+    const primaryRoute = {
+      platform: 'openrouter',
+      modelId: 'primary-model',
+      modelDbId: 1,
+      keyId: 10,
+      apiKey: 'k-primary',
+      provider: {
+        streamChatCompletion: async function* () {
+          await new Promise((r) => setTimeout(r, 150));
+          yield makeChunk('PRIMARY-SLOW');
+        },
+      },
+    };
+
+    const secondaryRoute = {
+      platform: 'groq',
+      modelId: 'half-open-model',
+      modelDbId: 2,
+      keyId: 20,
+      apiKey: 'k-secondary',
+      provider: {
+        streamChatCompletion: async function* () {
+          yield makeChunk('CANARY-FAST');
+        },
+      },
+    };
+
+    let call = 0;
+    routeRequestMock.mockImplementation(() => {
+      call += 1;
+      return call % 2 === 1 ? primaryRoute : secondaryRoute;
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(proxyRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      await postSse(port, {
+        model: 'auto',
+        stream: true,
+        messages: [{ role: 'user', content: 'canary win 1' }],
+      });
+      await postSse(port, {
+        model: 'auto',
+        stream: true,
+        messages: [{ role: 'user', content: 'canary win 2' }],
+      });
+
+      const stats = halfOpenCanary.getOutcomeStats();
+      expect(halfOpenCanary.snapshot().totalActive).toBe(0);
+      expect(stats.holds).toBe(1);
+      expect(stats.promotions).toBe(1);
+      expect(stats.lastAction).toBe('promote');
+      expect(stats.lastTarget).toBe('groq/half-open-model');
+      expect(recordSuccessMock).toHaveBeenCalledWith(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
