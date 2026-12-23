@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -281,6 +282,7 @@ export async function runAudioTranscription(parsed: AudioTranscriptionRequest): 
           requestId: reqId,
           modality: "audio_stt",
         });
+        recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, latencyMs: Date.now() - start, step: "audio_stt" });
 
         const payload: AudioTranscriptionRunResult = {
           text: result.text,
@@ -314,6 +316,7 @@ export async function runAudioTranscription(parsed: AudioTranscriptionRequest): 
           requestId: reqId,
           modality: "audio_stt",
         });
+        recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? ''), errorMessage: err?.message ?? '', step: "audio_stt" });
 
         if (isRetryableError(err)) {
           const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;

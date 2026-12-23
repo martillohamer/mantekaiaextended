@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
 import { recordRequest, recordTokens, setCooldown, setKeyCooldown, classifyError } from '../services/ratelimit.js';
 import { getDb } from '../db/index.js';
@@ -191,6 +192,7 @@ export async function runEmbedding(parsed: EmbeddingRequest): Promise<EmbeddingR
         requestId: reqId,
         modality: 'embedding',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, latencyMs: Date.now() - start, step: "embedding" });
 
       const result: EmbeddingRunResult = {
         vectors: allVectors,
@@ -222,6 +224,7 @@ export async function runEmbedding(parsed: EmbeddingRequest): Promise<EmbeddingR
         requestId: reqId,
         modality: 'embedding',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? ''), errorMessage: err?.message ?? '', step: "embedding" });
 
       // Dimension mismatch: the routed model works, it just produces a
       // different vector size than the pinned model. Skip for this request
