@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import { raceStats, computeAdaptiveRaceDelay } from '../lib/raceStats.js';
 import { halfOpenCanary, getEnvPromotionPolicy } from '../lib/halfOpenCanary.js';
 import type { Request, Response } from 'express';
@@ -112,7 +113,63 @@ healthRouter.get('/race', (_req: Request, res: Response) => {
   });
 });
 
-healthRouter.post('/race/reset', (_req: Request, res: Response) => {
+
+const raceResetHits = new Map<string, number[]>();
+
+export function resetRaceResetRateLimit(): void {
+  raceResetHits.clear();
+}
+
+function isRaceResetAuthorized(req: Request): boolean {
+  const expected = process.env.RACE_RESET_TOKEN?.trim();
+  if (!expected) return true;
+
+  const authHeader = req.header('authorization') ?? '';
+  const bearer = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const headerToken = (req.header('x-reset-token') ?? '').trim();
+  const provided = bearer || headerToken;
+  if (!provided) return false;
+
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function checkRaceResetRateLimit(req: Request): { allowed: boolean; retryAfterSec: number } {
+  const windowMs = Math.max(1000, Number.parseInt(process.env.RACE_RESET_WINDOW_MS ?? '10000', 10) || 10000);
+  const maxReq = Math.max(1, Number.parseInt(process.env.RACE_RESET_MAX_REQUESTS ?? '5', 10) || 5);
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const recent = (raceResetHits.get(key) ?? []).filter((ts) => ts > cutoff);
+
+  if (recent.length >= maxReq) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    raceResetHits.set(key, recent);
+    return { allowed: false, retryAfterSec };
+  }
+
+  recent.push(now);
+  raceResetHits.set(key, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+healthRouter.post('/race/reset', (req: Request, res: Response) => {
+  if (!isRaceResetAuthorized(req)) {
+    res.status(401).json({ ok: false, error: 'unauthorized_race_reset' });
+    return;
+  }
+
+  const rate = checkRaceResetRateLimit(req);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    res.status(429).json({ ok: false, error: 'rate_limit_race_reset', retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
   if (typeof (raceStats as { reset?: () => void }).reset === 'function') {
     (raceStats as { reset: () => void }).reset();
   }

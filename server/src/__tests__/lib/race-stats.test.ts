@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'node:http';
 import { raceStats, computeAdaptiveRaceDelay } from '../../lib/raceStats.js';
 import { halfOpenCanary } from '../../lib/halfOpenCanary.js';
-import { healthRouter } from '../../routes/health.js';
+import { healthRouter, resetRaceResetRateLimit } from '../../routes/health.js';
 
 describe('raceStats y GET /api/health/race', () => {
   beforeEach(() => {
@@ -147,6 +147,63 @@ describe('raceStats y GET /api/health/race', () => {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+    }
+  });
+
+  it('exige token en POST /api/health/race/reset cuando RACE_RESET_TOKEN está configurado', async () => {
+    const prevToken = process.env.RACE_RESET_TOKEN;
+    process.env.RACE_RESET_TOKEN = 'secret-reset-token';
+
+    const app = express();
+    app.use('/api/health', healthRouter);
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const denied = await fetch(`http://127.0.0.1:${port}/api/health/race/reset`, { method: 'POST' });
+      expect(denied.status).toBe(401);
+
+      const allowed = await fetch(`http://127.0.0.1:${port}/api/health/race/reset`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret-reset-token' },
+      });
+      expect(allowed.status).toBe(200);
+    } finally {
+      if (prevToken === undefined) delete process.env.RACE_RESET_TOKEN;
+      else process.env.RACE_RESET_TOKEN = prevToken;
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
+
+  it('aplica rate limit 429 en POST /api/health/race/reset cuando se excede el cupo', async () => {
+    const prevMax = process.env.RACE_RESET_MAX_REQUESTS;
+    const prevWindow = process.env.RACE_RESET_WINDOW_MS;
+    resetRaceResetRateLimit();
+    process.env.RACE_RESET_MAX_REQUESTS = '1';
+    process.env.RACE_RESET_WINDOW_MS = '60000';
+
+    const app = express();
+    app.use('/api/health', healthRouter);
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const first = await fetch(`http://127.0.0.1:${port}/api/health/race/reset`, { method: 'POST' });
+      expect(first.status).toBe(200);
+
+      const second = await fetch(`http://127.0.0.1:${port}/api/health/race/reset`, { method: 'POST' });
+      expect(second.status).toBe(429);
+      expect(second.headers.get('retry-after')).toBeTruthy();
+    } finally {
+      if (prevMax === undefined) delete process.env.RACE_RESET_MAX_REQUESTS;
+      else process.env.RACE_RESET_MAX_REQUESTS = prevMax;
+      if (prevWindow === undefined) delete process.env.RACE_RESET_WINDOW_MS;
+      else process.env.RACE_RESET_WINDOW_MS = prevWindow;
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
 });
