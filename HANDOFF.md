@@ -1,33 +1,20 @@
-# HANDOFF - manteka-freellmapi-extended (Latveria Engineering / Doomsday Edition)
+# HANDOFF — manteka-freellmapi-extended
 
-- Repositorio: martillohamer/mantekaiaextended
-- Rama base: main (ultimo commit de codigo mergeado: c265d5b, PR #30)
-- Entorno: Docker en 127.0.0.1:3005:3005, SQLite WAL en /app/server/data/freeapi.db
-- Fecha: 23 de diciembre de 2026
+Estado consolidado al 23/12/2026 (ultimo tag: v1.32.0-prometheus-race-alerts).
 
-## 1. Evolucion
-Proxy/router local compatible con OpenAI (/v1) endurecido para sesiones largas y agentes CLI (OpenCode).
+## Produccion local
+- Contenedor unico: manteka-freellmapi-extended (127.0.0.1:3005->3005/tcp).
+- Contenedor upstream freellmapi-main-freellmapi-1 (:3001) retirado.
+- Auth: adminAuth valida Bearer / X-Admin-Key contra SQLite o same-origin en SPA.
 
-## 2. Arquitectura y PRs completados (#22 - #30)
-- Telemetria en runners principales y runPipeline.ts
-- Enrutamiento consciente de cuota (quotaTracker.ts, ratelimit.ts)
-- TTFT Guard y carreras especulativas (ttftGuard.ts)
-- Cooldown y umbrales adaptativos (isInCooldown, getRemainingCooldownMs, getAdaptiveThresholdMs)
-- Watchdog de stream (withIdleStallTimeout)
-- Canarios Half-Open (isHalfOpen, tryAcquireCanary, releaseCanary)
-- Flight Recorder en memoria (flightRecorder.ts), endpoint GET /api/health/flight-recorder y visor en DoomsdayTelemetryPanel.tsx (Command Center)
-- PR #30 (c265d5b): isRetryableError en server/src/lib/runChatCompletion.ts ahora trata 402 y agotamiento de creditos como reintentables en cascada.
+## Hitos (v1.23.0 -> v1.32.0)
+- v1.23.0: Guarda en POST /api/health/race/reset (RACE_RESET_TOKEN + rate limit 429).
+- v1.24.0/v1.24.1: adaptiveDelayMs en raceStats + log [Race] JSON.
+- v1.25.0-v1.27.0: Tests, exposicion en GET /api/health/race y byWinnerRoute.
+- v1.28.0: Endpoint GET /api/health/race/prometheus.
+- v1.29.0-v1.30.0: RaceTelemetryCard.tsx y test de contrato HTTP sobre body.race.
+- v1.31.0: Code-splitting en client/vite.config.ts.
+- v1.32.0: prometheus.yml y 4 reglas validadas en alert_rules.yml.
 
-## 3. Verificacion operativa
-- Health check: GET /api/health en el puerto local 3005
-- Caja negra: GET /api/health/flight-recorder?limit=25 con Authorization Bearer
-
-## 4. Pendientes sugeridos
-- Revisar bypass same-origin en server/src/middleware/adminAuth.ts antes de endurecer /api/health/*.
-- Sanitizar campos de detalle en server/src/services/flightRecorder.ts.
-- Reforzar tipado estricto y tests (tsc --noEmit, vitest).
-
-### PR #32 & PR #33 (Flight Recorder incidents & auth bypass)
-- **PR #32 (`1d6c869`):** `server/src/routes/proxy.ts` records `stream_stall`, `mid_stream_error`, `cooldown_block`, and `error` events into `flightRecorder` alongside `ttft_race`.
-- **PR #33 (`1de5853`):** `server/src/middleware/adminAuth.ts` explicitly allows unauthenticated `GET` access to `/api/health/flight-recorder` while keeping `/api/health/check/*` protected.
-- **PR #35 (`23e9773`):** sanitized `flightRecorder` `detail` strings (control chars, tokens, keys, truncation) and added `vitest` unit tests in `server/src/__tests__/flightRecorder.test.ts`.
+## Documentacion
+- DEPLOYMENT.md y MANTEKA-NOTES.md.

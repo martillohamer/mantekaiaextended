@@ -1,7 +1,8 @@
-# manteka-freellmapi-extended
+# MANTEKA-NOTES — manteka-freellmapi-extended
 
-Segunda pasarela independiente para proyectos y respaldo de agentes/CLI en `http://127.0.0.1:3005`.
-
-## Creditos y licencia
-* Basado en **FreeLLMAPI-Extended** por **Şeyhmus Kaya** (`https://github.com/SeyhmusKaya/freellmapi-extended`) y en el proyecto original **FreeLLMAPI** por **Tashfeen Ahmed**.
-* Distribuido bajo licencia **MIT** (consulta el archivo `LICENSE` en la raiz del repositorio).
+- Puerto operativo: 3005 (127.0.0.1:3005).
+- Telemetria JSON: GET /api/health/race.
+- Telemetria Prometheus: GET /api/health/race/prometheus.
+- Reset protegido: POST /api/health/race/reset.
+- Frontend: code-splitting activo en client/vite.config.ts.
+- Alertas: monitoring/prometheus/alert_rules.yml validado con promtool.

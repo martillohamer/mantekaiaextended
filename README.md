@@ -13,3 +13,7 @@ docker compose up -d --build --force-recreate
 
 ## Documentacion de traspaso
 Consulta HANDOFF.md para el contexto completo de arquitectura, historial de PRs y verificacion.
+
+## Despliegue y Observabilidad
+
+- Ver DEPLOYMENT.md, HANDOFF.md y MANTEKA-NOTES.md.
