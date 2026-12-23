@@ -1,4 +1,5 @@
 import { getQuotaPenalty } from "./quotaTracker.js";
+import { realHealthMonitor } from "./realHealth.js";
 
 export interface TtftGuardConfig {
   enabled: boolean;
@@ -15,6 +16,24 @@ export function getTtftGuardConfig(): TtftGuardConfig {
     thresholdMs: Number.isFinite(thresholdMs) && thresholdMs > 0 ? thresholdMs : 2500,
     maxQuotaPenalty: Number.isFinite(maxQuotaPenalty) ? maxQuotaPenalty : 200,
   };
+}
+
+
+export function getAdaptiveThresholdMs(
+  platform: string,
+  modelId: string,
+  fallbackMs = getTtftGuardConfig().thresholdMs,
+  minMs = 900,
+  maxMs = 4500,
+): number {
+  const entry = realHealthMonitor
+    .getSnapshot()
+    .find((h) => h.platform === platform && h.modelId === modelId);
+  if (!entry || entry.successes < 1 || entry.avgLatencyMs <= 0) {
+    return fallbackMs;
+  }
+  const target = Math.round(entry.avgLatencyMs * 1.25);
+  return Math.max(minMs, Math.min(maxMs, target));
 }
 
 export function shouldSpeculateCandidate(
