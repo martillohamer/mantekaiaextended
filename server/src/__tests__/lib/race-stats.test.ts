@@ -57,13 +57,25 @@ describe('raceStats y GET /api/health/race', () => {
       const body = (await res.json()) as {
         ok: boolean;
         race: { secondaryWins: number; ttfbMs: { lastMs: number } };
-        canary: { activeProbes: { totalActive: number; byRoute: Record<string, number> } };
+        canary: {
+          activeProbes: { totalActive: number; byRoute: Record<string, number> };
+          outcomes: {
+            promotions: number;
+            demotions: number;
+            holds: number;
+            lastAction: 'promote' | 'demote' | 'hold' | null;
+            lastTarget: string | null;
+            lastTtfbMs: number | null;
+            lastAt: number | null;
+          };
+        };
       };
       expect(body.ok).toBe(true);
       expect(body.race.secondaryWins).toBe(1);
       expect(body.race.ttfbMs.lastMs).toBe(42);
       expect(body.canary.activeProbes.totalActive).toBe(1);
       expect(body.canary.activeProbes.byRoute['groq/llama-3.3-70b']).toBe(1);
+      expect(body.canary.outcomes.promotions).toBe(0);
       releaseProbe();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

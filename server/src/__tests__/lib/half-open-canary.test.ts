@@ -42,4 +42,18 @@ describe('halfOpenCanary', () => {
     expect(r.action).toBe('demote');
     expect(r.consecutiveFailures).toBe(1);
   });
+
+  it('acumula telemetría de promociones, degradaciones y holds en getOutcomeStats()', () => {
+    halfOpenCanary.recordOutcome('groq', 'm1', { ok: true, ttfbMs: 300 }, { promoteAfterSuccesses: 2, maxTtfbMs: 1000 });
+    halfOpenCanary.recordOutcome('groq', 'm1', { ok: true, ttfbMs: 350 }, { promoteAfterSuccesses: 2, maxTtfbMs: 1000 });
+    halfOpenCanary.recordOutcome('groq', 'm2', { ok: false, ttfbMs: null }, { demoteAfterFailures: 1, maxTtfbMs: 1000 });
+
+    const stats = halfOpenCanary.getOutcomeStats();
+    expect(stats.holds).toBe(1);
+    expect(stats.promotions).toBe(1);
+    expect(stats.demotions).toBe(1);
+    expect(stats.lastAction).toBe('demote');
+    expect(stats.lastTarget).toBe('groq/m2');
+    expect(typeof stats.lastAt).toBe('number');
+  });
 });
