@@ -1,3 +1,4 @@
+import { halfOpenCanary } from '../../lib/halfOpenCanary.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import http from 'node:http';
@@ -279,6 +280,69 @@ describe('proxyRouter SSE streaming race', () => {
       expect(res.headers['x-race-winner']).toBeUndefined();
       expect(res.raw).toContain('"content":"PRIMARIO"');
       expect(secondaryStreamSpy).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('libera el slot de halfOpenCanary ante error de stream o cierre anticipado SSE', async () => {
+    halfOpenCanary.reset();
+    isHalfOpenMock.mockImplementation((platform: string, modelId: string) =>
+      platform === 'groq' && modelId === 'half-open-model',
+    );
+    isInCooldownMock.mockReturnValue(false);
+
+    const primaryRoute = {
+      platform: 'openrouter',
+      modelId: 'primary-model',
+      modelDbId: 1,
+      keyId: 10,
+      apiKey: 'k-primary',
+      provider: {
+        streamChatCompletion: async function* () {
+          yield makeChunk('OK-1');
+          throw new Error('upstream-sse-reset');
+        },
+      },
+    };
+
+    const secondaryRoute = {
+      platform: 'groq',
+      modelId: 'half-open-model',
+      modelDbId: 2,
+      keyId: 20,
+      apiKey: 'k-secondary',
+      provider: {
+        streamChatCompletion: async function* () {
+          yield makeChunk('CANARY-1');
+        },
+      },
+    };
+
+    let call = 0;
+    routeRequestMock.mockImplementation(() => {
+      call += 1;
+      return call === 1 ? primaryRoute : secondaryRoute;
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(proxyRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      await postSse(port, {
+        model: 'auto',
+        stream: true,
+        messages: [{ role: 'user', content: 'test leak' }],
+      }).catch(() => undefined);
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(halfOpenCanary.snapshot().totalActive).toBe(0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

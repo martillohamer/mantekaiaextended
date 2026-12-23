@@ -252,6 +252,13 @@ async function handleStreamingCompletion(
     let raceTtfbMs: number | null = null;
     let raceSkipReason: string | null = null;
     let releaseHalfOpenCanary: (() => void) | null = null;
+    const releaseCanarySlot = () => {
+      if (releaseHalfOpenCanary) {
+        releaseHalfOpenCanary();
+        releaseHalfOpenCanary = null;
+      }
+    };
+    res.once('close', releaseCanarySlot);
 
     const flushHeaders = () => {
       if (headersFlushed) return;
@@ -447,6 +454,7 @@ async function handleStreamingCompletion(
       // A real chunk already went out — the partial response is committed, so
       // a model switch is impossible. Surface the break as an SSE error.
       if (streamStarted) {
+        releaseCanarySlot();
         console.error(`[Proxy] Mid-stream error from ${route.displayName} (req=${reqId}):`, err.message);
         if (!data.probe) {
           recordExecutionTelemetry({
