@@ -25,4 +25,21 @@ describe('halfOpenCanary', () => {
     const d = halfOpenCanary.evaluate('openrouter', 'model-x', { sampleRate: 0 });
     expect(d).toEqual({ allowed: false, mode: 'skip', reason: 'half_open_sampled_out' });
   });
+
+  it('promueve la ruta tras alcanzar éxitos consecutivos dentro de maxTtfbMs', () => {
+    const r1 = halfOpenCanary.recordOutcome('groq', 'llama-3.3-70b', { ok: true, ttfbMs: 420 }, { promoteAfterSuccesses: 2, maxTtfbMs: 1000 });
+    expect(r1.action).toBe('hold');
+    expect(r1.consecutiveSuccesses).toBe(1);
+
+    const r2 = halfOpenCanary.recordOutcome('groq', 'llama-3.3-70b', { ok: true, ttfbMs: 380 }, { promoteAfterSuccesses: 2, maxTtfbMs: 1000 });
+    expect(r2.action).toBe('promote');
+    expect(r2.consecutiveSuccesses).toBe(2);
+  });
+
+  it('degrada la ruta si el fallo o el ttfbMs excede maxTtfbMs', () => {
+    halfOpenCanary.recordOutcome('groq', 'slow-model', { ok: true, ttfbMs: 200 }, { promoteAfterSuccesses: 2, maxTtfbMs: 1000 });
+    const r = halfOpenCanary.recordOutcome('groq', 'slow-model', { ok: true, ttfbMs: 1800 }, { promoteAfterSuccesses: 2, demoteAfterFailures: 1, maxTtfbMs: 1000 });
+    expect(r.action).toBe('demote');
+    expect(r.consecutiveFailures).toBe(1);
+  });
 });
