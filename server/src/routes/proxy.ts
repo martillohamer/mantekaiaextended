@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry, realHealthMonitor } from '../services/realHealth.js';
 import { withIdleStallTimeout } from '../services/streamWatchdog.js';
+import { recordFlightEvent } from '../services/flightRecorder.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
@@ -277,7 +278,9 @@ async function handleStreamingCompletion(
           );
           activeGen = raced.result.gen;
           firstChunk = raced.result.r;
-          recordTtftRace(raced.winner, raced.winner === "secondary" ? Math.max(0, Date.now() - raceStartMs) : 0);
+          const savedMs = raced.winner === "secondary" ? Math.max(0, Date.now() - raceStartMs) : 0;
+          recordTtftRace(raced.winner, savedMs);
+          recordFlightEvent({ requestId: reqId, type: "ttft_race", platform: raced.result.route.platform, modelId: raced.result.route.modelId, winner: raced.winner, savedMs });
           const loserGen = raced.winner === "secondary" ? gen : secGen;
           void loserGen.return?.(undefined as never).catch?.(() => undefined);
           if (raced.winner === "secondary") {
