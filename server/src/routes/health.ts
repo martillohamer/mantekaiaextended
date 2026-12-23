@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { raceStats } from '../lib/raceStats.js';
+import { halfOpenCanary } from '../lib/halfOpenCanary.js';
 import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
 import { checkKeyHealth, checkAllKeys } from '../services/health.js';
@@ -96,5 +97,8 @@ healthRouter.get('/race', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     race: raceStats.snapshot(),
+    canary: {
+      activeProbes: halfOpenCanary.snapshot(),
+    },
   });
 });
