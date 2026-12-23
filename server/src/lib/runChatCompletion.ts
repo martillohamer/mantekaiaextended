@@ -173,7 +173,12 @@ export function isRetryableError(err: any): boolean {
     || msg.includes('410') || msg.includes('gone')
     || msg.includes('no longer available') || msg.includes('not available') || msg.includes('decommissioned')
     || msg.includes('502') || msg.includes('bad gateway')
-    || msg.includes('401') || msg.includes('403') || msg.includes('unauthorized') || msg.includes('forbidden');
+    || msg.includes('401') || msg.includes('403') || msg.includes('unauthorized') || msg.includes('forbidden')
+    // Billing/wallet exhaustion (e.g. Ollama Cloud 402, DeepSeek 402) —
+    // cascade immediately to the next healthy model and cool down for the day.
+    || msg.includes('402') || msg.includes('insufficient balance')
+    || msg.includes('out of credits') || msg.includes('credits exhausted')
+    || msg.includes('add usage credits');
 }
 
 // A provider-specific bad-request: the upstream returned 400/422 on an
