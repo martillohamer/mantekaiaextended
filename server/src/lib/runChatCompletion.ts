@@ -13,6 +13,7 @@ import { classifyError as classifyRealHealthError, recordExecutionTelemetry } fr
 import { runSpeculativeRace } from './speculativeRace.js';
 import { runAdaptiveHedging } from './adaptiveHedging.js';
 import { evaluateHedgeBudget, type HedgeSkipReason } from './hedgeBudget.js';
+import { computeAdaptiveHedgeDelay, recordRaceLatency } from './hedgeLatency.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -744,10 +745,14 @@ export async function runChatCompletion(
               })
             : { allowed: false, reason: 'disabled' as const };
           if (!hedgeDecision.allowed) racedSkipReason = hedgeDecision.reason;
+          const effectiveHedgeDelayMs =
+            opts.hedgeDelayMs && opts.hedgeDelayMs > 0
+              ? opts.hedgeDelayMs
+              : computeAdaptiveHedgeDelay(candidates[0].id);
           const hedgedRes = await runAdaptiveHedging(
             toRunner(candidates[0]),
             hedgeDecision.allowed && secondaryCandidate ? toRunner(secondaryCandidate) : undefined,
-            { hedgeDelayMs: opts.hedgeDelayMs! },
+            { hedgeDelayMs: effectiveHedgeDelayMs },
           );
           racedWinnerId = hedgedRes.winnerId;
           racedElapsedMs = hedgedRes.elapsedMs;
@@ -762,6 +767,7 @@ export async function runChatCompletion(
           racedErrorsCount = specRes.errors.length;
           racedHedged = true;
         }
+        recordRaceLatency(racedWinnerId, racedElapsedMs);
         opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged, skipReason: racedSkipReason });
         const win = racedValue;
         const winLatencyMs = Date.now() - start;
