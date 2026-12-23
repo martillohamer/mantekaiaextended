@@ -226,4 +226,35 @@ describe('raceStats y GET /api/health/race', () => {
     expect(afterReset.adaptiveDelayMs.lastMs).toBeNull();
     expect(afterReset.adaptiveDelayMs.avgMs).toBeNull();
   });
+
+  it('agrega victorias por winnerRoute y marca highLatencySecondaryWins', () => {
+    const prevThreshold = process.env.RACE_HIGH_LATENCY_MS;
+    process.env.RACE_HIGH_LATENCY_MS = '300';
+    try {
+      raceStats.reset();
+      raceStats.recordRace({ winner: 'primary', winnerRoute: 'openrouter/p1', ttfbMs: 120, abortedCount: 1 });
+      raceStats.recordRace({ winner: 'secondary', winnerRoute: 'groq/s1', ttfbMs: 150, abortedCount: 1 });
+      raceStats.recordRace({ winner: 'secondary', winnerRoute: 'groq/s1', ttfbMs: 420, abortedCount: 1 });
+
+      const snap = raceStats.snapshot();
+      expect(snap.byWinnerRoute['openrouter/p1']).toEqual({
+        total: 1,
+        primaryWins: 1,
+        secondaryWins: 0,
+        highLatencySecondaryWins: 0,
+      });
+      expect(snap.byWinnerRoute['groq/s1']).toEqual({
+        total: 2,
+        primaryWins: 0,
+        secondaryWins: 2,
+        highLatencySecondaryWins: 1,
+      });
+
+      raceStats.reset();
+      expect(raceStats.snapshot().byWinnerRoute).toEqual({});
+    } finally {
+      if (prevThreshold === undefined) delete process.env.RACE_HIGH_LATENCY_MS;
+      else process.env.RACE_HIGH_LATENCY_MS = prevThreshold;
+    }
+  });
 });
