@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry, realHealthMonitor } from '../services/realHealth.js';
 import { getTtftGuardConfig, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
@@ -260,7 +260,7 @@ async function handleStreamingCompletion(
           const sKeys = new Set(skipKeys); sKeys.add(String(route.keyId));
           const sModels = new Set(skipModels); sModels.add(route.modelDbId);
           const cand = routeRequest(estimatedTotal, sKeys, preferredModel, requireVision, requireJsonMode, false, "text", undefined, aliasChain, aliasPlatforms, sModels);
-          if (cand.modelDbId !== route.modelDbId && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
+          if (cand.modelDbId !== route.modelDbId && !realHealthMonitor.isInCooldown(cand.platform, cand.modelId) && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
             secondaryRoute = cand;
           }
         } catch { secondaryRoute = null; }
