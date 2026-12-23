@@ -71,6 +71,19 @@ class HalfOpenCanaryGate {
     };
   }
 
+
+  snapshot(): { totalActive: number; byRoute: Record<string, number> } {
+    const byRoute: Record<string, number> = {};
+    let totalActive = 0;
+    for (const [key, count] of this.activeProbes.entries()) {
+      if (count > 0) {
+        byRoute[key] = count;
+        totalActive += count;
+      }
+    }
+    return { totalActive, byRoute };
+  }
+
   reset(): void {
     this.activeProbes.clear();
     this.tickCounter = 0;

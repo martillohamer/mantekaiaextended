@@ -2,11 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import { raceStats } from '../../lib/raceStats.js';
+import { halfOpenCanary } from '../../lib/halfOpenCanary.js';
 import { healthRouter } from '../../routes/health.js';
 
 describe('raceStats y GET /api/health/race', () => {
   beforeEach(() => {
     raceStats.reset();
+    halfOpenCanary.reset();
   });
 
   it('calcula victorias, skips, abortos y percentiles p50/p95 en ventana deslizante', () => {
@@ -39,6 +41,7 @@ describe('raceStats y GET /api/health/race', () => {
 
   it('expone el snapshot en GET /api/health/race', async () => {
     raceStats.recordRace({ winner: 'secondary', ttfbMs: 42, abortedCount: 1 });
+    const releaseProbe = halfOpenCanary.acquire('groq', 'llama-3.3-70b');
 
     const app = express();
     app.use('/api/health', healthRouter);
@@ -51,10 +54,17 @@ describe('raceStats y GET /api/health/race', () => {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/health/race`);
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { ok: boolean; race: { secondaryWins: number; ttfbMs: { lastMs: number } } };
+      const body = (await res.json()) as {
+        ok: boolean;
+        race: { secondaryWins: number; ttfbMs: { lastMs: number } };
+        canary: { activeProbes: { totalActive: number; byRoute: Record<string, number> } };
+      };
       expect(body.ok).toBe(true);
       expect(body.race.secondaryWins).toBe(1);
       expect(body.race.ttfbMs.lastMs).toBe(42);
+      expect(body.canary.activeProbes.totalActive).toBe(1);
+      expect(body.canary.activeProbes.byRoute['groq/llama-3.3-70b']).toBe(1);
+      releaseProbe();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
