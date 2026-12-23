@@ -56,4 +56,28 @@ describe('halfOpenCanary', () => {
     expect(stats.lastTarget).toBe('groq/m2');
     expect(typeof stats.lastAt).toBe('number');
   });
+
+  it('respeta CANARY_PROMOTE_AFTER, CANARY_DEMOTE_AFTER y CANARY_MAX_TTFB_MS desde env', () => {
+    const prevPromote = process.env.CANARY_PROMOTE_AFTER;
+    const prevDemote = process.env.CANARY_DEMOTE_AFTER;
+    const prevMax = process.env.CANARY_MAX_TTFB_MS;
+    process.env.CANARY_PROMOTE_AFTER = '3';
+    process.env.CANARY_DEMOTE_AFTER = '2';
+    process.env.CANARY_MAX_TTFB_MS = '500';
+    try {
+      expect(halfOpenCanary.recordOutcome('groq', 'env-model', { ok: true, ttfbMs: 400 }).action).toBe('hold');
+      expect(halfOpenCanary.recordOutcome('groq', 'env-model', { ok: true, ttfbMs: 400 }).action).toBe('hold');
+      expect(halfOpenCanary.recordOutcome('groq', 'env-model', { ok: true, ttfbMs: 400 }).action).toBe('promote');
+
+      expect(halfOpenCanary.recordOutcome('groq', 'env-slow', { ok: true, ttfbMs: 900 }).action).toBe('hold');
+      expect(halfOpenCanary.recordOutcome('groq', 'env-slow', { ok: true, ttfbMs: 900 }).action).toBe('demote');
+    } finally {
+      if (prevPromote === undefined) delete process.env.CANARY_PROMOTE_AFTER;
+      else process.env.CANARY_PROMOTE_AFTER = prevPromote;
+      if (prevDemote === undefined) delete process.env.CANARY_DEMOTE_AFTER;
+      else process.env.CANARY_DEMOTE_AFTER = prevDemote;
+      if (prevMax === undefined) delete process.env.CANARY_MAX_TTFB_MS;
+      else process.env.CANARY_MAX_TTFB_MS = prevMax;
+    }
+  });
 });
