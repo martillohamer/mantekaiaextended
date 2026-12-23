@@ -43,3 +43,4 @@ deploy-pi.sh
 update-hermes.sh
 data/
 monitoring/prometheus/secrets/
+monitoring/grafana/.env

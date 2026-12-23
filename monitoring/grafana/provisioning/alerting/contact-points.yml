@@ -1,0 +1,30 @@
+{
+  "apiVersion": 1,
+  "contactPoints": [
+    {
+      "orgId": 1,
+      "name": "Manteka-Alerts",
+      "receivers": [
+        {
+          "uid": "manteka-telegram",
+          "type": "telegram",
+          "settings": {
+            "bottoken": "${GRAFANA_TELEGRAM_BOT_TOKEN}",
+            "chatid": "${GRAFANA_TELEGRAM_CHAT_ID}",
+            "parse_mode": "Markdown"
+          },
+          "disableResolveMessage": false
+        },
+        {
+          "uid": "manteka-discord",
+          "type": "discord",
+          "settings": {
+            "url": "${GRAFANA_DISCORD_WEBHOOK_URL}",
+            "use_discord_username": true
+          },
+          "disableResolveMessage": false
+        }
+      ]
+    }
+  ]
+}
