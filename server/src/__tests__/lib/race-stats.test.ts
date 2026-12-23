@@ -290,4 +290,56 @@ describe('raceStats y GET /api/health/race', () => {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
+
+  it('GET /api/health/race devuelve contrato completo con adaptiveDelayMs y byWinnerRoute', async () => {
+    const prevThreshold = process.env.RACE_HIGH_LATENCY_MS;
+    process.env.RACE_HIGH_LATENCY_MS = '250';
+    try {
+      raceStats.reset();
+      raceStats.recordRace({
+        winner: 'secondary',
+        winnerRoute: 'groq/contract-model',
+        ttfbMs: 310,
+        adaptiveDelayMs: 55,
+        abortedCount: 1,
+      });
+
+      const app = express();
+      app.use('/api/health', healthRouter);
+      const server = http.createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/health/race`);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as any;
+        expect(body.ok).toBe(true);
+        expect(body.race.totalRaces).toBe(1);
+        expect(body.race.secondaryWins).toBe(1);
+        expect(body.race.abortedLosers).toBe(1);
+        expect(body.adaptiveDelay).toBeDefined();
+        expect(typeof body.adaptiveDelay.effectiveMs).toBe('number');
+        expect(body.adaptiveDelayMs).toMatchObject({
+          count: 1,
+          lastMs: 55,
+          avgMs: 55,
+          p50Ms: 55,
+          p95Ms: 55,
+        });
+        expect(body.race.byWinnerRoute['groq/contract-model']).toEqual({
+          total: 1,
+          primaryWins: 0,
+          secondaryWins: 1,
+          highLatencySecondaryWins: 1,
+        });
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+      }
+    } finally {
+      if (prevThreshold === undefined) delete process.env.RACE_HIGH_LATENCY_MS;
+      else process.env.RACE_HIGH_LATENCY_MS = prevThreshold;
+    }
+  });
 });
