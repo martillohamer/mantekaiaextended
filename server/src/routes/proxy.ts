@@ -252,6 +252,7 @@ async function handleStreamingCompletion(
     let raceTtfbMs: number | null = null;
     let raceSkipReason: string | null = null;
     let releaseHalfOpenCanary: (() => void) | null = null;
+    let canaryProbeTarget: { platform: string; modelId: string; modelDbId: number } | null = null;
     const releaseCanarySlot = () => {
       if (releaseHalfOpenCanary) {
         releaseHalfOpenCanary();
@@ -315,6 +316,7 @@ async function handleStreamingCompletion(
                 return false;
               }
               releaseHalfOpenCanary = halfOpenCanary.acquire(cand.platform, cand.modelId);
+              canaryProbeTarget = { platform: cand.platform, modelId: cand.modelId, modelDbId: cand.modelDbId };
               return true;
             })() &&
             shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)
@@ -383,6 +385,27 @@ async function handleStreamingCompletion(
             ttfbMs: raced.ttfbMs,
             abortedCount: raced.abortedIds?.length ?? 0,
           });
+          if (canaryProbeTarget) {
+            const outcome = halfOpenCanary.recordOutcome(
+              canaryProbeTarget.platform,
+              canaryProbeTarget.modelId,
+              {
+                ok: winner === 'secondary',
+                ttfbMs: winner === 'secondary' ? raced.ttfbMs : null,
+              },
+            );
+            if (outcome.action === 'promote') {
+              recordSuccess(canaryProbeTarget.modelDbId);
+              console.info(
+                `[Canary] ${canaryProbeTarget.platform}/${canaryProbeTarget.modelId} -> promote (ok=${outcome.consecutiveSuccesses}, ttfbMs=${outcome.lastTtfbMs})`,
+              );
+            } else if (outcome.action === 'demote') {
+              console.info(
+                `[Canary] ${canaryProbeTarget.platform}/${canaryProbeTarget.modelId} -> demote (fail=${outcome.consecutiveFailures}, ttfbMs=${outcome.lastTtfbMs})`,
+              );
+            }
+            canaryProbeTarget = null;
+          }
           firstChunk = { value: raced.firstChunk, done: false };
           activeGen = (async function* () {
             for await (const c of raced.stream) yield c;
@@ -454,6 +477,14 @@ async function handleStreamingCompletion(
       // A real chunk already went out — the partial response is committed, so
       // a model switch is impossible. Surface the break as an SSE error.
       if (streamStarted) {
+        if (canaryProbeTarget) {
+          halfOpenCanary.recordOutcome(
+            canaryProbeTarget.platform,
+            canaryProbeTarget.modelId,
+            { ok: false, ttfbMs: raceTtfbMs },
+          );
+          canaryProbeTarget = null;
+        }
         releaseCanarySlot();
         console.error(`[Proxy] Mid-stream error from ${route.displayName} (req=${reqId}):`, err.message);
         if (!data.probe) {
