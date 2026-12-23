@@ -12,7 +12,7 @@ import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { runSpeculativeRace } from './speculativeRace.js';
 import { runAdaptiveHedging } from './adaptiveHedging.js';
-import { evaluateHedgeBudget } from './hedgeBudget.js';
+import { evaluateHedgeBudget, type HedgeSkipReason } from './hedgeBudget.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -594,7 +594,7 @@ export { extractUpstreamStatus };
 export interface RunChatCompletionOptions {
   race?: boolean;
   hedgeDelayMs?: number;
-  onRace?: (meta: { winner: string; elapsedMs: number; hedged?: boolean }) => void;
+  onRace?: (meta: { winner: string; elapsedMs: number; hedged?: boolean; skipReason?: HedgeSkipReason }) => void;
 }
 
 export async function runChatCompletion(
@@ -732,6 +732,7 @@ export async function runChatCompletion(
         let racedValue: { route: RouteResult; res: ChatCompletionResponse };
         let racedErrorsCount: number;
         let racedHedged: boolean;
+        let racedSkipReason: HedgeSkipReason | undefined;
         if ((opts.hedgeDelayMs ?? 0) > 0) {
           const secondaryCandidate = candidates[1];
           const hedgeDecision = secondaryCandidate
@@ -742,6 +743,7 @@ export async function runChatCompletion(
                 estimatedTokens: estimatedTotal,
               })
             : { allowed: false, reason: 'disabled' as const };
+          if (!hedgeDecision.allowed) racedSkipReason = hedgeDecision.reason;
           const hedgedRes = await runAdaptiveHedging(
             toRunner(candidates[0]),
             hedgeDecision.allowed && secondaryCandidate ? toRunner(secondaryCandidate) : undefined,
@@ -760,7 +762,7 @@ export async function runChatCompletion(
           racedErrorsCount = specRes.errors.length;
           racedHedged = true;
         }
-        opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged });
+        opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged, skipReason: racedSkipReason });
         const win = racedValue;
         const winLatencyMs = Date.now() - start;
         const winTokens = win.res.usage?.total_tokens ?? 0;

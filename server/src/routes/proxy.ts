@@ -109,7 +109,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     const raceEnabled = req.get('x-manteka-race')?.toLowerCase() === 'true' && !parsed.data.stream;
     const hedgeRaw = Number(req.get('x-manteka-hedge-ms'));
     const hedgeDelayMs = !parsed.data.stream && Number.isFinite(hedgeRaw) && hedgeRaw > 0 ? Math.min(hedgeRaw, 30000) : undefined;
-    let raceMeta: { winner: string; elapsedMs: number; hedged?: boolean } | undefined;
+    let raceMeta: { winner: string; elapsedMs: number; hedged?: boolean; skipReason?: string } | undefined;
     const result = await runChatCompletion(parsed.data, {
       race: raceEnabled,
       hedgeDelayMs,
@@ -122,6 +122,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       res.setHeader('X-Race-Ms', String(raceMeta.elapsedMs));
       if (raceMeta.hedged !== undefined) {
         res.setHeader('X-Race-Hedged', String(raceMeta.hedged));
+      }
+      if (raceMeta.skipReason) {
+        res.setHeader('X-Race-Skip-Reason', raceMeta.skipReason);
       }
     }
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));

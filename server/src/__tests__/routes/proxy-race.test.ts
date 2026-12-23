@@ -91,4 +91,35 @@ describe('Proxy race headers', () => {
     );
     expect(res.headers['x-race-winner']).toBe('groq/qwen3-32b');
   });
+
+  it('expone X-Race-Skip-Reason cuando el presupuesto frena el secundario', async () => {
+    mockRunChatCompletion.mockImplementationOnce(async (_parsed, opts) => {
+      opts?.onRace?.({ winner: 'groq/qwen3-32b', elapsedMs: 19, hedged: false, skipReason: 'key_cooldown' });
+      return {
+        response: {
+          id: 'chatcmpl-skip',
+          object: 'chat.completion',
+          created: 124,
+          model: 'qwen3-32b',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        },
+        routedPlatform: 'groq',
+        routedModel: 'qwen3-32b',
+        routedDisplayName: 'Qwen3 32B',
+        attempts: 0,
+        latencyMs: 19,
+        cached: false,
+      };
+    });
+
+    const res = await request(makeApp())
+      .post('/v1/chat/completions')
+      .set('X-Manteka-Hedge-Ms', '250')
+      .send({ model: 'auto', messages: [{ role: 'user', content: 'hola' }] });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['x-race-hedged']).toBe('false');
+    expect(res.headers['x-race-skip-reason']).toBe('key_cooldown');
+  });
 });
