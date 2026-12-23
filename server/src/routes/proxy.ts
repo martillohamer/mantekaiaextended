@@ -5,6 +5,7 @@ import { recordFlightEvent } from '../services/flightRecorder.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, recordTtftRace } from '../services/ttftGuard.js';
 import { runStreamingFirstTokenRace } from '../lib/streamingRace.js';
 import { recordRaceLatency } from '../lib/hedgeLatency.js';
+import { evaluateHedgeBudget } from '../lib/hedgeBudget.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -245,6 +246,9 @@ async function handleStreamingCompletion(
     let totalOutputTokens = 0;
     let streamStarted = false;   // first REAL chunk delivered
     let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let raceWinner: string | null = null;
+    let raceTtfbMs: number | null = null;
+    let raceSkipReason: string | null = null;
 
     const flushHeaders = () => {
       if (headersFlushed) return;
@@ -252,6 +256,9 @@ async function handleStreamingCompletion(
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Routed-Via', `${route.platform}/${route.modelId}`);
+      if (raceWinner) res.setHeader('X-Race-Winner', raceWinner);
+      if (raceTtfbMs !== null) res.setHeader('X-Race-TTFB-Ms', String(Math.round(raceTtfbMs)));
+      if (raceSkipReason) res.setHeader('X-Race-Skip-Reason', raceSkipReason);
       if (attempt > 0) res.setHeader('X-Fallback-Attempts', String(attempt));
       headersFlushed = true;
     };
@@ -282,8 +289,25 @@ async function handleStreamingCompletion(
           const sKeys = new Set(skipKeys); sKeys.add(String(route.keyId));
           const sModels = new Set(skipModels); sModels.add(route.modelDbId);
           const cand = routeRequest(estimatedTotal, sKeys, preferredModel, requireVision, requireJsonMode, false, "text", undefined, aliasChain, aliasPlatforms, sModels);
-          if (cand.modelDbId !== route.modelDbId && !realHealthMonitor.isInCooldown(cand.platform, cand.modelId) && !realHealthMonitor.isHalfOpen(cand.platform, cand.modelId) && shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)) {
-            secondaryRoute = cand;
+          if (
+            cand.modelDbId !== route.modelDbId &&
+            !realHealthMonitor.isHalfOpen(cand.platform, cand.modelId) &&
+            shouldSpeculateCandidate(cand.platform, cand.modelId, ttftCfg)
+          ) {
+            const budget = evaluateHedgeBudget({
+              platform: cand.platform,
+              modelId: cand.modelId,
+              keyId: cand.keyId,
+              enabled: true,
+              estimatedTokens: estimatedTotal,
+              checkCooldown: (platform, modelId) =>
+                realHealthMonitor.isInCooldown(platform, modelId),
+            });
+            if (budget.allowed) {
+              secondaryRoute = cand;
+            } else {
+              raceSkipReason = budget.reason ?? null;
+            }
           }
         } catch { secondaryRoute = null; }
         if (secondaryRoute) {
@@ -318,6 +342,7 @@ async function handleStreamingCompletion(
               },
               {
                 id: 'secondary',
+                delayMs: Math.max(0, adaptiveThresholdMs),
                 start: (signal) => wrapGen(sec, null, signal),
               },
             ],
@@ -325,6 +350,8 @@ async function handleStreamingCompletion(
           );
           const winner = raced.winnerId === 'secondary' ? 'secondary' : 'primary';
           const winnerRoute = winner === 'secondary' ? sec : route;
+          raceWinner = winner;
+          raceTtfbMs = raced.ttfbMs;
           firstChunk = { value: raced.firstChunk, done: false };
           activeGen = (async function* () {
             for await (const c of raced.stream) yield c;
