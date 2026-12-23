@@ -57,7 +57,7 @@ register(new OpenAICompatProvider({
   name: 'OpenRouter',
   baseUrl: 'https://openrouter.ai/api/v1',
   extraHeaders: {
-    'HTTP-Referer': 'http://localhost:3001',
+    'HTTP-Referer': 'http://localhost:3005',
     'X-Title': 'MyLLM',
   },
 }));
