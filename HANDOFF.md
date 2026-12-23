@@ -26,3 +26,7 @@ Proxy/router local compatible con OpenAI (/v1) endurecido para sesiones largas y
 - Revisar bypass same-origin en server/src/middleware/adminAuth.ts antes de endurecer /api/health/*.
 - Sanitizar campos de detalle en server/src/services/flightRecorder.ts.
 - Reforzar tipado estricto y tests (tsc --noEmit, vitest).
+
+### PR #32 & PR #33 (Flight Recorder incidents & auth bypass)
+- **PR #32 (`1d6c869`):** `server/src/routes/proxy.ts` records `stream_stall`, `mid_stream_error`, `cooldown_block`, and `error` events into `flightRecorder` alongside `ttft_race`.
+- **PR #33 (`1de5853`):** `server/src/middleware/adminAuth.ts` explicitly allows unauthenticated `GET` access to `/api/health/flight-recorder` while keeping `/api/health/check/*` protected.
