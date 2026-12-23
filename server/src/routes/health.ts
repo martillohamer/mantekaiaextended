@@ -81,3 +81,12 @@ healthRouter.post('/check-all', async (_req: Request, res: Response) => {
   await checkAllKeys();
   res.json({ success: true });
 });
+
+healthRouter.get("/flight-recorder", (req, res) => {
+  const rawLimit = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+  res.json({
+    stats: getFlightRecorderStats(),
+    events: getFlightEvents(limit),
+  });
+});
