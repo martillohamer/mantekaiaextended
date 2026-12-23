@@ -10,6 +10,7 @@ import { redactSecrets } from './redact.js';
 import { normalizeRoutingProfile, resolveProfileRouting } from './routingProfiles.js';
 import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
+import { runSpeculativeRace } from './speculativeRace.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -588,7 +589,15 @@ export { extractUpstreamStatus };
 
 // ---- Core: non-stream chat completion with cascade ----
 
-export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<ChatCompletionRunResult> {
+export interface RunChatCompletionOptions {
+  race?: boolean;
+  onRace?: (meta: { winner: string; elapsedMs: number }) => void;
+}
+
+export async function runChatCompletion(
+  parsed: ChatCompletionRequest,
+  opts: RunChatCompletionOptions = {},
+): Promise<ChatCompletionRunResult> {
   const start = Date.now();
   const { model: requestedModel, temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format } = parsed;
   const messages = normalizeMessages(parsed.messages);
@@ -672,6 +681,68 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
   // no_cascade (health probe): only ever try the single resolved route so the
   // caller sees the pinned model's true error instead of a cascade endpoint.
   const maxRetries = parsed.no_cascade ? 1 : MAX_RETRIES;
+
+  if (opts.race && !parsed.stream) {
+    const candidates: Array<{ id: string; route: RouteResult }> = [];
+    const seen = new Set<string>();
+    const raceSkipKeys = new Set<string>(skipKeys);
+    for (let i = 0; i < 2; i++) {
+      try {
+        const r = routeRequest(
+          estimatedTotal,
+          raceSkipKeys.size > 0 ? raceSkipKeys : undefined,
+          preferredModel,
+          requireVision,
+          requireJsonMode,
+          excludeReasoning,
+          'text',
+          undefined,
+          aliasChain,
+          aliasPlatforms,
+          skipModels.size > 0 ? skipModels : undefined,
+        );
+        const id = `${r.platform}/${r.modelId}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          candidates.push({ id, route: r });
+        }
+        if (r.keyId !== undefined) raceSkipKeys.add(String(r.keyId));
+      } catch {
+        break;
+      }
+    }
+    if (candidates.length >= 2) {
+      try {
+        const raced = await runSpeculativeRace(
+          candidates.map((c) => ({
+            id: c.id,
+            run: async (_signal) => {
+              const timeoutMs = c.route.intelligenceRank <= 8 ? 45000 : undefined;
+              const res = await c.route.provider.chatCompletion(
+                c.route.apiKey, messages, c.route.modelId,
+                { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs },
+              );
+              return { route: c.route, res };
+            },
+          })),
+          { maxParallel: 2 },
+        );
+        opts.onRace?.({ winner: raced.winnerId, elapsedMs: raced.elapsedMs });
+        const win = raced.value;
+        return {
+          response: win.res,
+          routedPlatform: win.route.platform,
+          routedModel: win.route.modelId,
+          routedDisplayName: win.route.displayName,
+          attempts: raced.errors.length,
+          latencyMs: Date.now() - start,
+          cached: false,
+        };
+      } catch {
+        // Si falla la carrera especulativa, caemos al bucle de cascada normal
+      }
+    }
+  }
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     let route: RouteResult;
