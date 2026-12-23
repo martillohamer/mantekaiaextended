@@ -1,0 +1,44 @@
+groups:
+  - name: manteka_race_alerts
+    rules:
+      - alert: MantekaRaceScraperDown
+        expr: up{job="manteka_race"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sin scrape en /api/health/race/prometheus"
+          description: "Prometheus no puede recolectar métricas de manteka-freellmapi-extended en :3005 durante 2 minutos."
+
+      - alert: MantekaRaceAdaptiveDelayP95High
+        expr: manteka_race_adaptive_delay_ms_p95 > 800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 de adaptiveDelayMs elevado"
+          description: "El percentil 95 del delay adaptativo supera los 800 ms durante 5 minutos."
+
+      - alert: MantekaRaceSecondaryWinsSpike
+        expr: |
+          (
+            rate(manteka_race_secondary_wins_total[5m])
+            /
+            clamp_min(rate(manteka_race_total[5m]), 0.001)
+          ) > 0.6
+          and rate(manteka_race_total[5m]) > 0.2
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "Alta proporción de victorias secundarias en race"
+          description: "Más del 60% de las carreras las está ganando la ruta secundaria."
+
+      - alert: MantekaRaceCanaryProbesStuck
+        expr: manteka_race_canary_active_probes > 4
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sondas canario half-open acumuladas"
+          description: "Hay más de 4 sondas canario activas de forma sostenida."
