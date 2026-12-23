@@ -276,6 +276,8 @@ async function handleStreamingCompletion(
           activeGen = raced.result.gen;
           firstChunk = raced.result.r;
           recordTtftRace(raced.winner, raced.winner === "secondary" ? Math.max(0, Date.now() - raceStartMs) : 0);
+          const loserGen = raced.winner === "secondary" ? gen : secGen;
+          void loserGen.return?.(undefined as never).catch?.(() => undefined);
           if (raced.winner === "secondary") {
             route = raced.result.route;
             recordRequest(route.platform, route.modelId, route.keyId);

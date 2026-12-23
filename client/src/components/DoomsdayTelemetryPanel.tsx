@@ -15,12 +15,12 @@ export interface TtftGuardView {
 
 interface Props {
   ttftGuard?: TtftGuardView;
-  quota?: Record<string, unknown> | null;
+  quota?: Record<string, unknown> | unknown[] | null;
 }
 
 export function DoomsdayTelemetryPanel({ ttftGuard, quota }: Props) {
   const stats = ttftGuard?.stats ?? {};
-  const quotaCount = quota && typeof quota === "object" ? Object.keys(quota).length : 0;
+  const quotaCount = Array.isArray(quota) ? quota.length : quota && typeof quota === "object" ? Object.keys(quota).length : 0;
 
   return (
     <section
