@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: 'Manteka'
+    orgId: 1
+    folder: 'Manteka'
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/dashboards
