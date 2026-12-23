@@ -21,6 +21,21 @@ export interface CanaryOutcomeResult {
   lastTtfbMs: number | null;
 }
 
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function getEnvPromotionPolicy(): CanaryPromotionPolicy {
+  return {
+    promoteAfterSuccesses: readPositiveIntEnv('CANARY_PROMOTE_AFTER', 2),
+    demoteAfterFailures: readPositiveIntEnv('CANARY_DEMOTE_AFTER', 1),
+    maxTtfbMs: readPositiveIntEnv('CANARY_MAX_TTFB_MS', 2500),
+  };
+}
+
 const DEFAULT_PROMOTION_POLICY: CanaryPromotionPolicy = {
   promoteAfterSuccesses: 2,
   demoteAfterFailures: 1,
@@ -144,7 +159,7 @@ class HalfOpenCanaryGate {
     outcome: { ok: boolean; ttfbMs?: number | null },
     policy: Partial<CanaryPromotionPolicy> = {},
   ): CanaryOutcomeResult {
-    const cfg: CanaryPromotionPolicy = { ...DEFAULT_PROMOTION_POLICY, ...policy };
+    const cfg: CanaryPromotionPolicy = { ...getEnvPromotionPolicy(), ...policy };
     const key = this.keyFor(platform, modelId);
     const current = this.probeStats.get(key) ?? { ok: 0, fail: 0, lastTtfbMs: null };
     const ttfb = typeof outcome.ttfbMs === 'number' && Number.isFinite(outcome.ttfbMs) ? outcome.ttfbMs : null;
