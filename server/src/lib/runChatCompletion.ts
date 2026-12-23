@@ -11,6 +11,7 @@ import { normalizeRoutingProfile, resolveProfileRouting } from './routingProfile
 import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { runSpeculativeRace } from './speculativeRace.js';
+import { runAdaptiveHedging } from './adaptiveHedging.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -591,7 +592,8 @@ export { extractUpstreamStatus };
 
 export interface RunChatCompletionOptions {
   race?: boolean;
-  onRace?: (meta: { winner: string; elapsedMs: number }) => void;
+  hedgeDelayMs?: number;
+  onRace?: (meta: { winner: string; elapsedMs: number; hedged?: boolean }) => void;
 }
 
 export async function runChatCompletion(
@@ -682,7 +684,7 @@ export async function runChatCompletion(
   // caller sees the pinned model's true error instead of a cascade endpoint.
   const maxRetries = parsed.no_cascade ? 1 : MAX_RETRIES;
 
-  if (opts.race && !parsed.stream) {
+  if ((opts.race || (opts.hedgeDelayMs ?? 0) > 0) && !parsed.stream) {
     const candidates: Array<{ id: string; route: RouteResult }> = [];
     const seen = new Set<string>();
     const raceSkipKeys = new Set<string>(skipKeys);
@@ -713,28 +715,49 @@ export async function runChatCompletion(
     }
     if (candidates.length >= 2) {
       try {
-        const raced = await runSpeculativeRace(
-          candidates.map((c) => ({
-            id: c.id,
-            run: async (_signal) => {
-              const timeoutMs = c.route.intelligenceRank <= 8 ? 45000 : undefined;
-              const res = await c.route.provider.chatCompletion(
-                c.route.apiKey, messages, c.route.modelId,
-                { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs },
-              );
-              return { route: c.route, res };
-            },
-          })),
-          { maxParallel: 2 },
-        );
-        opts.onRace?.({ winner: raced.winnerId, elapsedMs: raced.elapsedMs });
-        const win = raced.value;
+        const toRunner = (c: { id: string; route: RouteResult }) => ({
+          id: c.id,
+          run: async (_signal: AbortSignal) => {
+            const timeoutMs = c.route.intelligenceRank <= 8 ? 45000 : undefined;
+            const res = await c.route.provider.chatCompletion(
+              c.route.apiKey, messages, c.route.modelId,
+              { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, response_format, timeoutMs },
+            );
+            return { route: c.route, res };
+          },
+        });
+        let racedWinnerId: string;
+        let racedElapsedMs: number;
+        let racedValue: { route: RouteResult; res: ChatCompletionResponse };
+        let racedErrorsCount: number;
+        let racedHedged: boolean;
+        if ((opts.hedgeDelayMs ?? 0) > 0) {
+          const hedgedRes = await runAdaptiveHedging(
+            toRunner(candidates[0]),
+            candidates[1] ? toRunner(candidates[1]) : undefined,
+            { hedgeDelayMs: opts.hedgeDelayMs! },
+          );
+          racedWinnerId = hedgedRes.winnerId;
+          racedElapsedMs = hedgedRes.elapsedMs;
+          racedValue = hedgedRes.value;
+          racedErrorsCount = hedgedRes.errors.length;
+          racedHedged = hedgedRes.hedged;
+        } else {
+          const specRes = await runSpeculativeRace(candidates.map(toRunner), { maxParallel: 2 });
+          racedWinnerId = specRes.winnerId;
+          racedElapsedMs = specRes.elapsedMs;
+          racedValue = specRes.value;
+          racedErrorsCount = specRes.errors.length;
+          racedHedged = true;
+        }
+        opts.onRace?.({ winner: racedWinnerId, elapsedMs: racedElapsedMs, hedged: racedHedged });
+        const win = racedValue;
         return {
           response: win.res,
           routedPlatform: win.route.platform,
           routedModel: win.route.modelId,
           routedDisplayName: win.route.displayName,
-          attempts: raced.errors.length,
+          attempts: racedErrorsCount,
           latencyMs: Date.now() - start,
           cached: false,
         };
