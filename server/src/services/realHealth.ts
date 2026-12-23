@@ -191,6 +191,16 @@ export class RealHealthMonitor {
     return this.toEntry(state, now);
   }
 
+  isInCooldown(platform: string, modelId: string, now = Date.now()): boolean {
+    const state = this.states.get(this.keyFor(platform, modelId));
+    return state ? now < state.cooldownUntil : false;
+  }
+
+  getRemainingCooldownMs(platform: string, modelId: string, now = Date.now()): number {
+    const state = this.states.get(this.keyFor(platform, modelId));
+    return state && now < state.cooldownUntil ? state.cooldownUntil - now : 0;
+  }
+
   getPenalty(platform: string, modelId: string, now = Date.now()): number {
     const state = this.states.get(this.keyFor(platform, modelId));
     if (!state) return 0;
