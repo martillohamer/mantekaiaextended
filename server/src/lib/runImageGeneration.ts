@@ -1,4 +1,5 @@
 import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from "./responseCache.js";
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { decrypt } from "./crypto.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -405,6 +406,7 @@ async function runImageGenerationUncached(parsed: ImageGenerationRequest, revise
         requestId: randomUUID(),
         modality: 'image_gen',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, latencyMs: Date.now() - start, step: "image_gen" });
 
       return {
         images: result.b64Images,
@@ -435,6 +437,7 @@ async function runImageGenerationUncached(parsed: ImageGenerationRequest, revise
         requestId: randomUUID(),
         modality: 'image_gen',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? ''), errorMessage: err?.message ?? '', step: "image_gen" });
 
       const msgLower = String(err?.message ?? "").toLowerCase();
       if (isRetryableError(err) || msgLower.includes("402") || msgLower.includes("free_limit")) {

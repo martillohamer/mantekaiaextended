@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
 import { recordRequest, recordTokens, setCooldown, setKeyCooldown, classifyError } from '../services/ratelimit.js';
 import { getDb } from '../db/index.js';
@@ -169,6 +170,7 @@ export async function runImageEdit(parsed: ImageEditRequest | ImageVariationRequ
         requestId: reqId,
         modality: requireInpainting ? 'image_inpaint' : 'image_edit',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, latencyMs: Date.now() - start, step: "image_edit" });
 
       return {
         images: result.b64Images,
@@ -198,6 +200,7 @@ export async function runImageEdit(parsed: ImageEditRequest | ImageVariationRequ
         requestId: reqId,
         modality: requireInpainting ? 'image_inpaint' : 'image_edit',
       });
+      recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? ''), errorMessage: err?.message ?? '', step: "image_edit" });
 
       if (isRetryableError(err)) {
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;

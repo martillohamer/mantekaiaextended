@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -279,6 +280,7 @@ async function handleStreamingCompletion(
         keyId: route.keyId,
         requestId: reqId,
       });
+      if (!data.probe) { recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, latencyMs: Date.now() - start, step: "chat_stream" }); }
       return;
     } catch (err: any) {
       if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
@@ -296,6 +298,7 @@ async function handleStreamingCompletion(
         keyId: route.keyId,
         requestId: reqId,
       });
+      if (!data.probe) { recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? ''), errorMessage: err?.message ?? '', step: "chat_stream" }); }
 
       // A real chunk already went out — the partial response is committed, so
       // a model switch is impossible. Surface the break as an SSE error.

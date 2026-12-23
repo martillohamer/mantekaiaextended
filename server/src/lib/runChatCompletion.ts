@@ -9,6 +9,7 @@ import { computeCostMicro } from './pricing.js';
 import { redactSecrets } from './redact.js';
 import { normalizeRoutingProfile, resolveProfileRouting } from './routingProfiles.js';
 import { responseCache, DEFAULT_LLM_CACHE_TTL_MS } from './responseCache.js';
+import { classifyError as classifyRealHealthError, recordExecutionTelemetry } from '../services/realHealth.js';
 
 // MAX_RETRIES reduced 20 -> 8 (May 2026). Production analytics showed
 // average cascade depth ~5 attempts before success; 20 just buys log spam
@@ -710,6 +711,8 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
         requestId: reqId,
       });
 
+      if (!parsed.probe) { recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: true, step: "chat", latencyMs: Date.now() - start }); }
+
       if (cacheEligible) {
         responseCache.set(
           "llm",
@@ -752,6 +755,7 @@ export async function runChatCompletion(parsed: ChatCompletionRequest): Promise<
         keyId: route.keyId,
         requestId: reqId,
       });
+      if (!parsed.probe) { recordExecutionTelemetry({ platform: route.platform, modelId: route.modelId, success: false, step: "chat", errorMessage: err?.message ?? "", latencyMs: latency, errorCategory: classifyRealHealthError(err?.message ?? '') }); }
 
       if (isRetryableError(err)) {
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
