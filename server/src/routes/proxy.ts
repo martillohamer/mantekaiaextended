@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { classifyError as classifyRealHealthError, recordExecutionTelemetry, realHealthMonitor } from '../services/realHealth.js';
+import { withIdleStallTimeout } from '../services/streamWatchdog.js';
 import { getTtftGuardConfig, getAdaptiveThresholdMs, shouldSpeculateCandidate, raceWithTtftGuard, recordTtftRace } from '../services/ttftGuard.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage } from '@myllm/shared/types.js';
@@ -287,7 +288,7 @@ async function handleStreamingCompletion(
       }
       const iter = (async function* () {
         if (firstChunk && !firstChunk.done) yield firstChunk.value;
-        for await (const c of activeGen) yield c;
+        for await (const c of withIdleStallTimeout(activeGen)) yield c;
       })();
       for await (const chunk of iter) {
         if (!streamStarted) {
