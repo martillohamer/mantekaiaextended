@@ -11,7 +11,7 @@ function safeEqual(a: string, b: string): boolean {
 
 export function adminAuth(req: Request, res: Response, next: NextFunction): void {
   // Endpoints públicos de monitoreo
-  if (req.path === "/ping" || req.path === "/health") {
+  if (req.path === "/ping" || req.path === "/health" || req.path === "/health/flight-recorder") {
     next();
     return;
   }
