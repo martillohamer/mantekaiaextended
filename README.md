@@ -1,43 +1,30 @@
-# Manteka IA Extended
+<div align="center">
+<img src="assets/banner-manteka-extended.svg" alt="MANTEKA.EXTENDED" width="100%" />
 
-**Manteka IA Extended** es una suite multimodal de inteligencia artificial diseñada para profesionales de la creación de contenido, ingeniería de élite y producción audiovisual. Combina un proxy unificado para modelos LLM, un motor de enrutamiento inteligente, y un estudio multimodal con herramientas avanzadas como **Director Pro** y **Wan2.2 Studio**.
+![Estado](https://img.shields.io/badge/ESTADO-OPERATIVO-00E676?style=for-the-badge&labelColor=050806)
+![Puerto](https://img.shields.io/badge/PUERTO-3005-00A846?style=for-the-badge&labelColor=050806)
+![Tema](https://img.shields.io/badge/TEMA-DOOMSDAY_%2300E676-00C853?style=for-the-badge&labelColor=050806)
+![Idioma](https://img.shields.io/badge/ESPA%C3%91OL-100%25-00E676?style=for-the-badge&labelColor=050806)
+</div>
 
-## Arquitectura
+## Características clave
 
-```mermaid
-flowchart TB
-  A[Cliente] --> B[Servidor]
-  B --> C[Router LLM]
-  C --> D[Proveedores LLM]
-  B --> E[Circuit-Breaker]
-  B --> F[Pipelines]
-  B --> G[Batches SSE]
-  B --> H[Studio Multimodal]
-  H --> I[Director Pro]
-  H --> J[Wan2.2 Studio]
+| Módulo | Especificación | Estado |
+| :--- | :--- | :---: |
+| Identidad | Obsidiana `#050806` + Doom Green `#00E676` | Operativo |
+| Puerto | Unificado en `127.0.0.1:3005` | Operativo |
+| Telemetría | 7 runners core + `runPipeline.ts` + `chat_stream_mid_error` | Verificado |
+| Persistencia | SQLite `freeapi.db` en WAL (`/app/server/data`) | Operativo |
 ```
-
-## Endpoints Principales
-
-| Endpoint                          | Método | Descripción                          |
-|-----------------------------------|--------|--------------------------------------|
-| `/v1/models`                      | GET    | Listado de modelos disponibles       |
-| `/v1/production/director`         | POST   | Generar manifiesto de producción     |
-| `/v1/pipelines/custom`            | POST   | Crear tuberías personalizadas        |
 
 ## Despliegue
 
-```bash
-docker compose up -d --build
-```
+`docker compose up -d --build --force-recreate` y `curl -sS http://127.0.0.1:3005/api/health`
 
-## Puntos de Acceso
+## Roadmap
 
-- **Centro de Mando**: `http://localhost:3005/command-center`
-- **Playground & Director Pro**: `http://localhost:3005/playground`
-- **OpenAPI 3.1**: `http://localhost:3005/v1/openapi.json`
-- **SearXNG Privado**: `http://localhost:8888`
-
-## Créditos
-
-Desarrollado y mantenido por **Danny (`martillohamer`)** sobre la base open-source de **MyLLM / SearXNG**.
+- Quota-Aware Routing
+- TTFT Guard / Speculative Racing
+- Auto-Prompt Adapter
+- Cache Semantica
+- Cockpit SSE en vivo
