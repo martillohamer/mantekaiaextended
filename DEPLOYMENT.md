@@ -27,10 +27,16 @@ Guia operativa para desplegar, verificar y mantener el gateway en 127.0.0.1:3005
     docker compose -f docker-compose.monitoring.yml ps
 - Prometheus: http://127.0.0.1:9090 (scrape cada 15s con credentials_file y 4 reglas en alert_rules.yml).
 - Grafana: http://127.0.0.1:3006 (admin / manteka). Dashboard provisionado: Manteka Race Telemetry.
-- Alerting: contact point provisionado Manteka-Alerts (Telegram + Discord) en monitoring/grafana/provisioning/alerting/.
+- Alerting: contact point provisionado `Manteka-Alerts` (Telegram + Discord) en `monitoring/grafana/provisioning/alerting/` (contact-points + notification-policies).
+- Reglas de alerta (Grafana Unified Alerting, provisionadas en `monitoring/grafana/provisioning/alerting/rules.yml`, folder `Manteka Alerts`, group `manteka-race-alerts`, datasource Prometheus `PBFA97CFB590B2093`):
+  - `MantekaGatewayDown` (critical, for `1m`, `up{job="manteka_race"} < 1`, noData=Alerting): Prometheus no puede scrapear `127.0.0.1:3005/api/health/race/prometheus`.
+  - `MantekaCanaryProbeStuck` (warning, for `5m`, `manteka_race_canary_active_probes > 0`, noData=OK): probe half-open canary activo >5m.
 - Logs (Loki + Promtail): datasource Loki en Grafana Explore -> {container="manteka-freellmapi-extended"}.
-- Recarga de credenciales de alertas:
+- Recarga de credenciales/reglas de alertas:
     docker compose -f docker-compose.monitoring.yml up -d --force-recreate grafana
+- Verificar estado de reglas:
+    curl -s http://admin:manteka@127.0.0.1:3006/api/v1/provisioning/alert-rules | python3 -m json.tool
+    curl -s http://admin:manteka@127.0.0.1:3006/api/prometheus/grafana/api/v1/rules | python3 -m json.tool
 
 ## 5. Build, tests y rollback
     npm --prefix server run build && npm --prefix client run build
