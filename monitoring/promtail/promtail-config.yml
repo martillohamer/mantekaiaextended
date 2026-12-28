@@ -25,6 +25,13 @@
           "source_labels": [
             "__meta_docker_container_name"
           ],
+          "regex": "/?searvga_(core|tor)",
+          "action": "drop"
+        },
+        {
+          "source_labels": [
+            "__meta_docker_container_name"
+          ],
           "regex": "/?(.*)",
           "target_label": "container"
         },
@@ -33,13 +40,6 @@
             "__meta_docker_container_log_stream"
           ],
           "target_label": "stream"
-        },
-        {
-          "source_labels": [
-            "container"
-          ],
-          "regex": "searvga_(core|tor)",
-          "action": "drop"
         }
       ]
     }
