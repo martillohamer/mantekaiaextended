@@ -186,6 +186,40 @@ describe("Pipelines multimodales y salud real", () => {
     expect(penalty).toBeGreaterThan(0);
   });
 
+  it("devuelve pipelineResults y partialOutput en el cuerpo HTTP cuando continueOnError=false", async () => {
+    mockRunChatCompletion.mockResolvedValue({
+      response: { choices: [{ message: { role: "assistant", content: "Guion breve para escena 1" } }] },
+      routedModel: "gpt-4o-mini",
+      routedPlatform: "openai",
+      latencyMs: 150,
+    });
+
+    const rateLimitErr = Object.assign(new Error("429 Too Many Requests"), {
+      routedPlatform: "together",
+      routedModel: "flux-schnell",
+    });
+    mockRunImageGeneration.mockRejectedValue(rateLimitErr);
+
+    const res = await sendJson(app, "POST", "/v1/pipelines/run", {
+      pipelineId: "prompt-to-visual-brief",
+      input: { text: "Crea un concepto visual futurista" },
+      continueOnError: false,
+    });
+
+    expect(res.status).toBe(500);
+    const body = res.body as {
+      error: { message: string; type: string };
+      pipelineResults: Array<{ step: string; status: string; errorCategory?: string }>;
+      partialOutput: Record<string, unknown>;
+    };
+    expect(body.error.message).toBe("429 Too Many Requests");
+    expect(body.pipelineResults).toHaveLength(2);
+    expect(body.pipelineResults.map((r) => r.status)).toEqual(["ok", "error"]);
+    expect(body.pipelineResults[1].errorCategory).toBe("rate_limit");
+    expect(body.partialOutput.image).toBeNull();
+    expect(body.partialOutput.prompt).toBeDefined();
+  });
+
   it("ejecuta el pipeline search-and-synthesize encadenando SearXNG con el LLM", async () => {
     mockRunWebSearch.mockResolvedValue({
       query: "novedades searxng 2026",
