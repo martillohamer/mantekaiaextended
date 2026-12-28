@@ -1,0 +1,58 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: searvga-security-alerts
+    folder: Manteka Alerts
+    interval: 30s
+    rules:
+      - uid: searvga-ssrf-blocked-spike
+        title: SearvgaSsrfBlockedSpike
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "Bloqueos SSRF detectados en SEARVGA Inspector"
+          description: "Se han registrado nuevos intentos bloqueados por SSRF en searvga_inspect_total{status=\"ssrf_blocked\"} durante los últimos 5 minutos."
+        labels:
+          severity: warning
+          component: searvga_inspector
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              editorMode: code
+              expr: sum(increase(searvga_inspect_total{status="ssrf_blocked"}[5m]))
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
