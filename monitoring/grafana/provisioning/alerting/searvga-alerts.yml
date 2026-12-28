@@ -56,3 +56,54 @@ groups:
               expression: A
               refId: C
               type: threshold
+      - uid: searvga-analyze-error-spike
+        title: SearvgaAnalyzeErrorSpike
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "Errores de análisis detectados en SEARVGA Inspector"
+          description: "Se han registrado errores en searvga_analyze_total{status=\"error\"} durante los últimos 5 minutos."
+        labels:
+          severity: critical
+          component: searvga_inspector
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              editorMode: code
+              expr: sum(increase(searvga_analyze_total{status="error"}[5m]))
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
