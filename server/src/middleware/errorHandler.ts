@@ -45,10 +45,18 @@ export function errorHandler(err: Error, req: Request, res: Response, next: Next
     ? `Malformed JSON body: ${err.message}. Check that Content-Type is application/json and the payload is valid JSON.`
     : err.message;
 
-  res.status(status).json({
+  const body: Record<string, unknown> = {
     error: {
       message,
       type: isBodyParserSyntax ? 'invalid_request_error' : (err.name ?? 'server_error'),
     },
-  });
+  };
+  // runPipeline adjunta los resultados parciales al re-lanzar el error con
+  // continueOnError: false; los exponemos en el cuerpo HTTP sin alterar el
+  // contrato del resto de errores.
+  const pipelineError = err as Error & { pipelineResults?: unknown; partialOutput?: unknown };
+  if (pipelineError.pipelineResults !== undefined) body.pipelineResults = pipelineError.pipelineResults;
+  if (pipelineError.partialOutput !== undefined) body.partialOutput = pipelineError.partialOutput;
+
+  res.status(status).json(body);
 }

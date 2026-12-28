@@ -186,6 +186,30 @@ healthRouter.post('/race/reset', (req: Request, res: Response) => {
   });
 });
 
+// Reseteo dedicado de penalizaciones/cooldowns del monitor de salud real.
+// Comparte autorizacion (RACE_RESET_TOKEN) y rate limit con /race/reset.
+healthRouter.post('/real/reset', (req: Request, res: Response) => {
+  if (!isRaceResetAuthorized(req)) {
+    res.status(401).json({ ok: false, error: 'unauthorized_real_reset' });
+    return;
+  }
+
+  const rate = checkRaceResetRateLimit(req);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    res.status(429).json({ ok: false, error: 'rate_limit_real_reset', retryAfterSec: rate.retryAfterSec });
+    return;
+  }
+
+  realHealthMonitor.reset();
+  res.json({
+    ok: true,
+    reset: 'realHealthMonitor',
+    resetAt: Date.now(),
+    realHealth: realHealthMonitor.getSnapshot(),
+  });
+});
+
 function escapePromLabel(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"');
 }
