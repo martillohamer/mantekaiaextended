@@ -33,6 +33,13 @@
             "__meta_docker_container_log_stream"
           ],
           "target_label": "stream"
+        },
+        {
+          "source_labels": [
+            "container"
+          ],
+          "regex": "searvga_(core|tor)",
+          "action": "drop"
         }
       ]
     }
