@@ -1,0 +1,72 @@
+{
+  "uid": "searvga-inspector",
+  "title": "SEARVGA Inspector",
+  "tags": ["searvga", "prometheus", "inspector"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Inspector Up",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "searvga_inspector_up" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Inspecciones Totales",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "sum(searvga_inspect_total)" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Bloqueos SSRF",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "searvga_inspect_total{status=\"ssrf_blocked\"}" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Analyze Totales",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "sum(searvga_analyze_total)" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Inspecciones por estado (searvga_inspect_total)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "searvga_inspect_total", "legendFormat": "{{status}}" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Analyze por modo y estado (searvga_analyze_total)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [{ "refId": "A", "expr": "searvga_analyze_total", "legendFormat": "{{mode}} / {{status}}" }]
+    }
+  ]
+}
