@@ -10,8 +10,7 @@
           "type": "telegram",
           "settings": {
             "bottoken": "${GRAFANA_TELEGRAM_BOT_TOKEN}",
-            "chatid": "${GRAFANA_TELEGRAM_CHAT_ID}",
-            "parse_mode": "Markdown"
+            "chatid": "${GRAFANA_TELEGRAM_CHAT_ID}"
           },
           "disableResolveMessage": false
         },
