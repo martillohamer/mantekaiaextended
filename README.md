@@ -17,3 +17,9 @@ Consulta HANDOFF.md para el contexto completo de arquitectura, historial de PRs 
 ## Despliegue y Observabilidad
 
 - Ver DEPLOYMENT.md, HANDOFF.md y MANTEKA-NOTES.md.
+
+## Observabilidad SEARVGA
+
+- **Grafana:** `http://127.0.0.1:3006` (alertas `SearvgaSsrfBlockedSpike` y `SearvgaAnalyzeErrorSpike` en `Manteka Alerts`).
+- **Loki:** `http://127.0.0.1:3100` (ingesta de `searvga_inspector` y `searvga_ui` vía Promtail).
+- **Notificaciones:** contact point `Manteka-Alerts` (`telegram` / `discord` mediante variables de entorno en `monitoring/grafana/.env`).
