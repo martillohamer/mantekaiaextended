@@ -40,3 +40,4 @@ Estado consolidado al 28/12/2026 (ultimo tag sellado: `v1.38.0-latency-alerts-an
 
 ## Documentacion
 - DEPLOYMENT.md y MANTEKA-NOTES.md.
+- Filtro `BLOCKED_MODELS` (`f1dd449`, `skynet/puerto-3005`): `BLOCKED_MODEL_PATTERNS` e `isModelBlocked` en `server/src/services/router.ts` + `BLOCKED_MODELS=${BLOCKED_MODELS:-command-a,glm-4.5}` en `docker-compose.yml`; `guion` en `HTTP:200` (~5 s, sin `Command-A` / `GLM-4.5`).

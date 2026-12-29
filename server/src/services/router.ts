@@ -75,6 +75,17 @@ const MAX_PENALTY = 10;            // cap so a model doesn't sink forever
 const DECAY_INTERVAL_MS = 2 * 60 * 1000; // penalty decays every 2 minutes
 const DECAY_AMOUNT = 1;            // remove this much penalty per decay interval
 
+const BLOCKED_MODEL_PATTERNS = (process.env.BLOCKED_MODELS ?? "")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+
+function isModelBlocked(model: ModelRow): boolean {
+  if (BLOCKED_MODEL_PATTERNS.length === 0) return false;
+  const hay = `${model.model_id ?? ""} ${model.display_name ?? ""}`.toLowerCase();
+  return BLOCKED_MODEL_PATTERNS.some((pat) => hay.includes(pat));
+}
+
 /**
  * Record a 429 for a model — increases its penalty so it sinks in priority.
  */
@@ -253,6 +264,7 @@ export function routeRequest(
     ).get(entry.model_db_id) as ModelRow | undefined;
     if (!model) continue;
 
+    if (isModelBlocked(model)) continue;
     // Platform restriction (coding alias): never leak outside the allowed
     // providers, even when the prefix models are all rate-limited.
     if (restrictToPlatforms && !restrictToPlatforms.includes(model.platform)) continue;
