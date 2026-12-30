@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { initDb, getDb } from '../../db/index.js';
 import { blockedModelsManager } from '../../services/blockedModels.js';
 import {
-  resolvePreferredModel,
+  resolveAskpusulasiChain, resolvePreferredModel,
   resolveCodingChain,
   ModelBlockedError,
 } from '../../lib/runChatCompletion.js';
@@ -60,5 +60,21 @@ describe('blocked models regression', () => {
     expect(modelIds).not.toContain('glm-4.5-flash');
     expect(modelIds).not.toContain('command-a-03-2025');
     expect(chain.length).toBeGreaterThan(0);
+  });
+
+  it('skips blocked models in resolveAskpusulasiChain() for both text and vision chains', () => {
+    vi.spyOn(blockedModelsManager, 'isBlocked').mockImplementation(
+      (modelId: string) => modelId === 'gemini-2.5-flash-lite' || modelId === 'gemini-2.5-flash',
+    );
+
+    const db = getDb();
+    const mapIds = (ids: number[]) =>
+      ids.map((id) => (db.prepare('SELECT model_id FROM models WHERE id = ?').get(id) as { model_id: string }).model_id);
+
+    const textModels = mapIds(resolveAskpusulasiChain(false));
+    const visionModels = mapIds(resolveAskpusulasiChain(true));
+
+    expect(textModels).not.toContain('gemini-2.5-flash-lite');
+    expect(visionModels).not.toContain('gemini-2.5-flash');
   });
 });
