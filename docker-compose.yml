@@ -9,6 +9,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in your .env}
       PORT: "3005"
       SEARXNG_URL: ${SEARXNG_URL:-http://searvga_core:8080}
+      TOR_PORT: ${TOR_PORT:-9150}
       BLOCKED_MODELS: ${BLOCKED_MODELS:-command-a,glm-4.5}
     volumes:
       - ./data:/app/server/data
