@@ -11,9 +11,9 @@
 # error message containing quotes/newlines/control chars can never corrupt the
 # output file. The final step reads the NDJSON and emits the status JSON.
 set -u
-DB=/opt/freellmapi/server/data/freeapi.db
-OUT=/opt/freellmapi/server/data/model-status.json
-BASE="http://127.0.0.1:18789"
+DB="${PROBE_DB:-/app/server/data/freeapi.db}"
+OUT="${PROBE_OUT:-./data/model-status.json}"
+BASE="${PROBE_BASE:-http://127.0.0.1:3005}"
 
 # Fetch unified API key dynamically from local app (no hardcoded secret in repo).
 KEY=$(curl -s -m 5 "$BASE/api/settings/api-key" \
