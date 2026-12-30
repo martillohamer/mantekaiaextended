@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { blockedModelsManager } from '../services/blockedModels.js';
 import { z } from 'zod';
 import type { ChatMessage, ChatCompletionResponse, ChatContentPart } from '@myllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, type RouteResult } from '../services/router.js';
@@ -262,6 +263,14 @@ export class ModelNotFoundError extends Error {
   }
 }
 
+export class ModelBlockedError extends Error {
+  status = 403;
+  code = 'model_blocked';
+  constructor(modelId: string) {
+    super(`Model '${modelId}' is blocked by gateway policy.`);
+  }
+}
+
 export class AllProvidersFailedError extends Error {
   status = 429;
   constructor(public lastMessage: string) {
@@ -491,8 +500,11 @@ export function resolvePreferredModel(
 ): number | undefined {
   if (!requestedModel) return getStickyModel(messages);
   const db = getDb();
-  const row = db.prepare('SELECT id, enabled, vision_capable, supports_json_mode, is_reasoning FROM models WHERE model_id = ?').get(requestedModel) as { id: number; enabled: number; vision_capable: number; supports_json_mode: number; is_reasoning: number } | undefined;
+  const row = db.prepare('SELECT id, display_name, enabled, vision_capable, supports_json_mode, is_reasoning FROM models WHERE model_id = ?').get(requestedModel) as { id: number; display_name: string; enabled: number; vision_capable: number; supports_json_mode: number; is_reasoning: number } | undefined;
   if (!row) throw new ModelNotFoundError(requestedModel, false);
+  if (blockedModelsManager.isBlocked(requestedModel, row.display_name)) {
+    throw new ModelBlockedError(requestedModel);
+  }
   if (!row.enabled) throw new ModelNotFoundError(requestedModel, true);
   if (requireVision && row.vision_capable !== 1) {
     // Vision payload but user pinned a non-vision model. Drop the pin and

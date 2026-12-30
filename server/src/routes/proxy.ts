@@ -27,6 +27,7 @@ import {
   logRequest,
   runChatCompletion,
   ModelNotFoundError,
+  ModelBlockedError,
   AllProvidersFailedError,
   ProviderFatalError,
   RoutingError,
@@ -135,6 +136,10 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     if (result.attempts > 0) res.setHeader('X-Fallback-Attempts', String(result.attempts));
     res.json(result.response);
   } catch (err: any) {
+    if (err instanceof ModelBlockedError) {
+      res.status(403).json({ error: { message: err.message, type: 'permission_error', code: err.code } });
+      return;
+    }
     if (err instanceof ModelNotFoundError) {
       res.status(400).json({ error: { message: err.message, type: 'invalid_request_error', code: err.code } });
       return;
@@ -203,6 +208,10 @@ async function handleStreamingCompletion(
       ? undefined
       : resolvePreferredModel(data.model, messages, requireVision, requireJsonMode);
   } catch (err: any) {
+    if (err instanceof ModelBlockedError) {
+      res.status(403).json({ error: { message: err.message, type: 'permission_error', code: err.code } });
+      return;
+    }
     if (err instanceof ModelNotFoundError) {
       res.status(400).json({ error: { message: err.message, type: 'invalid_request_error', code: err.code } });
       return;
