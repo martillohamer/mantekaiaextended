@@ -459,6 +459,7 @@ export function resolveAskpusulasiChain(requireVision = false): number[] {
   const pairs = requireVision ? visionPairs : textPairs;
   const out: number[] = [];
   for (const [platform, modelId] of pairs) {
+    if (blockedModelsManager.isBlocked(modelId)) continue;
     const row = db.prepare('SELECT id FROM models WHERE platform = ? AND model_id = ? AND enabled = 1')
       .get(platform, modelId) as { id: number } | undefined;
     if (row) out.push(row.id);
