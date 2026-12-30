@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { raceStats, computeAdaptiveRaceDelay } from '../lib/raceStats.js';
@@ -291,4 +292,76 @@ healthRouter.get('/race/prometheus', (_req: Request, res: Response) => {
 
   res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
   res.send(lines.join('\n') + '\n');
+});
+
+
+// Live health check for SEARVGA (SearXNG core) and Tor SOCKS proxy
+function checkTcpPort(host: string, port: number, timeoutMs = 2500): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const socket = new net.Socket();
+    let settled = false;
+
+    const done = (ok: boolean, error?: string) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve({ ok, latencyMs: Date.now() - start, ...(error ? { error } : {}) });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => done(true));
+    socket.once("timeout", () => done(false, "timeout"));
+    socket.once("error", (err) => done(false, err.message));
+    socket.connect(port, host);
+  });
+}
+
+healthRouter.get("/searvga", async (_req: Request, res: Response) => {
+  const searxngUrl = (process.env.SEARXNG_URL || "http://searvga_core:8080").replace(/\/+$/, "");
+  const torHost = process.env.TOR_HOST || "searvga_tor";
+  const torPort = Number(process.env.TOR_PORT || 9150);
+
+  const checkSearxng = (async () => {
+    const start = Date.now();
+    try {
+      const r = await fetch(`${searxngUrl}/healthz`, { signal: AbortSignal.timeout(3500) });
+      // Fallback a la raiz si la instancia no expone /healthz
+      const finalRes = r.status === 404
+        ? await fetch(`${searxngUrl}/`, { signal: AbortSignal.timeout(3500) })
+        : r;
+      return {
+        ok: finalRes.ok,
+        status: finalRes.status,
+        latencyMs: Date.now() - start,
+        url: searxngUrl,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        latencyMs: Date.now() - start,
+        url: searxngUrl,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  })();
+
+  const [searxng, tor] = await Promise.all([
+    checkSearxng,
+    checkTcpPort(torHost, torPort),
+  ]);
+
+  const status = searxng.ok && tor.ok
+    ? "ok"
+    : searxng.ok || tor.ok
+      ? "degraded"
+      : "down";
+
+  res.status(status === "down" ? 503 : 200).json({
+    status,
+    checkedAt: new Date().toISOString(),
+    searxng,
+    tor: { host: torHost, port: torPort, ...tor },
+  });
 });
