@@ -44,3 +44,4 @@ update-hermes.sh
 data/
 monitoring/prometheus/secrets/
 monitoring/grafana/.env
+.handoff/

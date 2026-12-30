@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { auditPipelineCreativeOutput } from "./creativeContracts.js";
 import { z } from "zod";
 import { getDb } from "../db/index.js";
 import { normalizeRoutingProfile, type RoutingProfile } from "./routingProfiles.js";
@@ -531,6 +532,10 @@ export async function executeScheduleNow(scheduleId: string, opts?: { dryRun?: b
       continueOnError: true,
     });
 
+    const creativeAudit = auditPipelineCreativeOutput(schedule.pipelineId, runResult.finalOutput);
+    if (!creativeAudit.valid) {
+      console.warn(`[pipelineScheduler] Contrato creativo incompleto en ${schedule.pipelineId}:`, creativeAudit.issues.join("; "));
+    }
     const rawSummary = extractMainSummaryText(runResult);
     const summaryText = formatOutputForSchedule(rawSummary, schedule.name, schedule.outputFormat ?? "summary");
     const normalizedHash = crypto
