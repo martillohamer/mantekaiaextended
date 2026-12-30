@@ -396,6 +396,7 @@ export function resolveCodingChain(): number[] {
   ];
   const out: number[] = [];
   for (const modelId of ids) {
+    if (blockedModelsManager.isBlocked(modelId)) continue;
     const row = db.prepare('SELECT id FROM models WHERE model_id = ? AND enabled = 1').get(modelId) as
       { id: number } | undefined;
     if (row) out.push(row.id);
